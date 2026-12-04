@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.PakUnpacker" parent="Theme.Material3.DayNight.NoActionBar">
+        <item name="colorPrimary">@color/istana_teal</item>
+        <item name="colorPrimaryDark">@color/istana_bg</item>
+        <item name="colorAccent">@color/istana_teal</item>
+        <item name="android:windowBackground">@color/istana_bg</item>
+        <item name="android:textColorPrimary">@color/istana_text</item>
+        <item name="android:textColorSecondary">@color/istana_secondary</item>
+    </style>
+</resources>

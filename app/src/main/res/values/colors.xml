@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="istana_bg">#0D1017</color>
+    <color name="istana_card">#161B21</color>
+    <color name="istana_card_border">#2A2D34</color>
+    <color name="istana_teal">#05C5C0</color>
+    <color name="istana_text">#FFFFFF</color>
+    <color name="istana_secondary">#CBD2DA</color>
+    <color name="istana_muted">#6B7280</color>
+</resources>
