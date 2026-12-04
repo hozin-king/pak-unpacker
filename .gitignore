@@ -1,0 +1,22 @@
+# Gradle / Android
+.gradle/
+local.properties
+build/
+app/build/
+*.iml
+.idea/
+
+# OpenSSL hasil build CI (dibangun ulang oleh workflow bila cache kosong).
+# Jangan commit biner .a hasil build lokal.
+app/src/main/cpp/openssl/
+
+# macOS / Windows
+.DS_Store
+Thumbs.db
+
+# Editor
+*.swp
+*~
+
+# Linux test harness binary (rebuild with tests/harness/build.sh).
+tests/harness/test_harness
