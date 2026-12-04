@@ -58,7 +58,7 @@ build_abi() {
     echo "== Membangun OpenSSL $OPENSSL_VERSION untuk $abi ($target) =="
     make distclean >/dev/null 2>&1 || true
     ./Configure "$target" -D__ANDROID_API__="$API" \
-        no-shared no-tests no-apps \
+                no-shared no-tests \
         --prefix="$dest" --openssldir="$dest" >/dev/null
     make -j"$(nproc)" build_sw >/dev/null
     make install_sw >/dev/null
