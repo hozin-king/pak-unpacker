@@ -31,8 +31,14 @@ jobs:
           java-version: "17"
           cache: gradle
 
+      # setup-android v3 default packages-nya "tools platform-tools", tapi
+      # paket "tools" sudah tidak ada lagi di repo SDK Google (diganti
+      # cmdline-tools) sehingga sdkmanager exit 1. Minta platform-tools saja;
+      # platforms/build-tools/NDK/cmake di-install langkah berikutnya.
       - name: Set up Android SDK
         uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
 
       - name: Install NDK + platform
         run: |
