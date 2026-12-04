@@ -88,6 +88,9 @@ class MainActivity : AppCompatActivity() {
         setContentView(binding.root)
 
         binding.tvEngineVersion.text = "Engine: ${safeEngineVersion()}"
+        NativeLib.loadError?.let { err ->
+            Toast.makeText(this, "Engine native gagal dimuat: ${err.message}", Toast.LENGTH_LONG).show()
+        }
         binding.rvEntries.layoutManager = LinearLayoutManager(this)
         binding.rvEntries.adapter = adapter
 
@@ -327,8 +330,9 @@ class MainActivity : AppCompatActivity() {
 
     private fun safeEngineVersion(): String = try {
         NativeLib.engineVersion()
-    } catch (e: Exception) {
-        "tidak bisa dimuat: ${e.message}"
+    } catch (t: Throwable) {
+        // Gagal load library itu UnsatisfiedLinkError (Error, bukan Exception).
+        "tidak bisa dimuat: ${t.message}"
     }
 
     private fun toast(msg: String) = Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()

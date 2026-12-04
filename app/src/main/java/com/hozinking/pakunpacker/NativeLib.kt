@@ -16,8 +16,21 @@ package com.hozinking.pakunpacker
  * MainActivity memasang logListener dan melempar ke main thread sendiri.
  */
 object NativeLib {
+    /** Error saat load library, kalau ada — supaya gagal load tidak jadi crash diam-diam. */
+    var loadError: Throwable? = null
+        private set
+
+    /** true kalau lib native berhasil di-load. */
+    val isLoaded: Boolean get() = loadError == null
+
     init {
-        System.loadLibrary("pakunpacker")
+        try {
+            System.loadLibrary("pakunpacker")
+        } catch (t: Throwable) {
+            // UnsatisfiedLinkError itu Error, bukan Exception — harus ditangkap di sini
+            // supaya MainActivity tetap tampil dan bisa menjelaskan penyebabnya.
+            loadError = t
+        }
     }
 
     @JvmStatic external fun listEntries(pakPath: String): String
