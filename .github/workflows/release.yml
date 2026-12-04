@@ -9,6 +9,9 @@ on:
   push:
     branches: [main]
 
+# Satu run aktif per branch; run lama batal otomatis saat ada push baru.
+concurrency: { group: ci-${{ github.ref }}, cancel-in-progress: true }
+
 permissions:
   contents: write
 
@@ -24,6 +27,7 @@ jobs:
         with:
           distribution: temurin
           java-version: "17"
+          cache: gradle
 
       - name: Set up Android SDK
         uses: android-actions/setup-android@v3
