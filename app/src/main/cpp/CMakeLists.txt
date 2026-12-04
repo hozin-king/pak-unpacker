@@ -21,6 +21,11 @@ project("pakunpacker")
 set(CMAKE_CXX_STANDARD 14)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
+# 16KB page size (Android 15+): tanpa ini lib gagal di-load di perangkat
+# yang pakai 16KB pages ("dlopen failed: unsupported page size").
+# v1.0.0 ter-build dengan alignment 4KB (semua LOAD segment 0x1000).
+add_link_options(-Wl,-z,max-page-size=16384)
+
 # NDEBUG: the vendored Macros.h uses _wassert (Windows-only) in its
 # __ASSERT when NDEBUG is off; AGP debug builds do not define NDEBUG.
 add_compile_definitions(NO_OODLE NDEBUG)
