@@ -56,9 +56,12 @@ jobs:
       - name: Build OpenSSL untuk Android
         if: steps.openssl-cache.outputs.cache-hit != 'true'
         run: bash scripts/build-openssl-android.sh
-
+      # gradlew kehilangan bit executable saat di-push lewat web (run #39:
+            # "./gradlew: Permission denied", exit 126) — pulihkan di sini.
       - name: Build debug APK
-        run: ./gradlew assembleDebug --stacktrace
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleDebug --stacktrace
 
       - name: Baca versionName
         id: version
