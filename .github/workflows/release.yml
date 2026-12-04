@@ -10,7 +10,9 @@ on:
     branches: [main]
 
 # Satu run aktif per branch; run lama batal otomatis saat ada push baru.
-concurrency: { group: ci-${{ github.ref }}, cancel-in-progress: true }
+concurrency:
+  group: "ci-${{ github.ref }}"
+  cancel-in-progress: true
 
 permissions:
   contents: write
