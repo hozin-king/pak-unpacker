@@ -88,7 +88,7 @@ struct FileData
 	bool bNameUnicode;
 	int32_t DataIndex;
 
-	int Parse(uint8_t* DirEntryStart, PakInfoHeader* Header);
+	int Parse(uint8_t* DirEntryStart, PakInfoHeader* Header, size_t avail = (size_t)-1);
 };
 struct EntryDirInfo
 {
@@ -97,7 +97,7 @@ struct EntryDirInfo
 	int64_t FileCount;
 	//FileData* _filedata;
 
-	int Parse(uint8_t* FileNameEntry);
+	int Parse(uint8_t* FileNameEntry, size_t avail = (size_t)-1);
 
 };
 
@@ -107,7 +107,7 @@ struct PakFileInfo
 	FileData FileMeta;
 	PakEntry entry;
 
-	int Parse(uint8_t* PakFileStart, PakInfoHeader* Header);
+	int Parse(uint8_t* PakFileStart, PakInfoHeader* Header, size_t avail = (size_t)-1);
 };
 
 struct PakIndexHeader
