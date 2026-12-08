@@ -105,8 +105,8 @@ GetIndexDataCode:
 
 
 
-	auto EntryDataSectionEnd = _PakManager->GetIndexEntries(&_LoadData->IndexEntries, &_LoadData->IndexHeader);
-	if (EntryDataSectionEnd <= 0)
+	auto EntryDataSectionEnd = _PakManager->GetIndexEntries(&_LoadData->IndexEntries, &_LoadData->IndexHeader, _LoadData->IndexData.size());
+	if (EntryDataSectionEnd <= 0 || (uint64_t)EntryDataSectionEnd > _LoadData->IndexData.size())
 	{
 		PRINT(PrintType_ERROR, "Status: %04lld - Failed to Get File Entries, %04u, %04u", EntryDataSectionEnd, _LoadData->IndexEntries.size(), _LoadData->IndexHeader.NumEntries);
 		return -7;
@@ -117,7 +117,7 @@ GetIndexDataCode:
 	if (Offsets::Game_ID == GameID::PUBGM_CN ||
 		PakHeader->Version >= (int)PakFile_Version::IndexTextSection)
 	{
-		_LoadData->TextSection = _PakManager->GetTextSection(_LoadData->IndexHeader.FileEntryList + EntryDataSectionEnd, &_LoadData->IndexData);
+		_LoadData->TextSection = _PakManager->GetTextSection(_LoadData->IndexHeader.FileEntryList + EntryDataSectionEnd, &_LoadData->IndexData, &_LoadData->TextSectionSize);
 		if (_LoadData->TextSection == NULL)
 		{
 			PRINT(PrintType_ERROR, "Failed to Get Text Section,Index: 0x%llX(0x%llX), Version: %03d",

@@ -10,7 +10,11 @@ int UnPacker::Start(PakLoadData* _LoadData)
 	auto PakHeader = _LoadData->_PakManager->GetPakFileInfo()->Header;
 	if (!SetupOutputWD(_LoadData->_PakFileName, PakHeader.IndexOffset ^ PakHeader.IndexSize))
 	{
+		// Dulu: gagal setup direktori hanya di-log lalu lanjut — file
+		// hasil extract ditulis ke cwd yang salah / gagal satu-satu
+		// tanpa sebab jelas. Sekarang: gagal cepat dengan error.
 		PRINT(PrintType_ERROR, "Failed To Setup Output Directory");
+		return -23;
 	}
 
 	C_Array<char> TmpBuffer; TmpBuffer.reserve(512);
@@ -25,7 +29,7 @@ int UnPacker::Start(PakLoadData* _LoadData)
 	int ProcessedEntryCount = 0;
 	if (_LoadData->TextSection != NULL)
 	{
-		ProcessedEntryCount = EntryUnPackHandler.HandleTextSection(_LoadData->TextSection, &_LoadData->IndexEntries);
+		ProcessedEntryCount = EntryUnPackHandler.HandleTextSection(_LoadData->TextSection, &_LoadData->IndexEntries, _LoadData->TextSectionSize);
 	}
 	else
 	{
@@ -49,6 +53,7 @@ int UnPacker::Start(PakLoadData* _LoadData)
 
 bool SetupOutputWD(const char* _FileName, uint64_t uid)
 {
+	if (!_FileName) return false;
 	C_Array<char> WD_Buffer;
 	WD_Buffer.reserve(strlen(Prefix_WDir) + strlen(_FileName) + 0x20);
 	snprintf(WD_Buffer.data(), WD_Buffer.capacity(), "%s/%s_%10llu/", Prefix_WDir, _FileName, uid ^ 0x41676B07);

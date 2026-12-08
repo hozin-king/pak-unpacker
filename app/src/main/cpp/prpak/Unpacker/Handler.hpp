@@ -32,7 +32,7 @@ public:
 	int HandleEntry(PakFileInfo* _FileInfo);
 	int HandleEntryEx(FILE* OutFile, PakFileInfo* _FileInfo);
 	int HandleDataSection(C_Array<PakFileInfo>* _FileMetaList);
-	int HandleTextSection(uint8_t* TextSection, C_Array<PakFileInfo>* _FileMetaList);
+	int HandleTextSection(uint8_t* TextSection, C_Array<PakFileInfo>* _FileMetaList, size_t TextSectionSize);
 };
 
 
@@ -69,13 +69,19 @@ int Handler::HandleDataSection(C_Array<PakFileInfo>* _FileMetaList)
 }
 
 
-int Handler::HandleTextSection(uint8_t* TextSection, C_Array<PakFileInfo>* _FileMetaList)
+int Handler::HandleTextSection(uint8_t* TextSection, C_Array<PakFileInfo>* _FileMetaList, size_t TextSectionSize)
 {
 
 	int ProcessedCount = 0;
 	C_Array<char> TempFileName;				TempFileName.reserve(512);
 
+	// Text section dibatasi ukurannya: tanpa batas, record korup / layout
+	// versi baru bikin parse jalan melewati akhir buffer (heap OOB read
+	// -> SIGSEGV). Setiap Parse dibatasi sisa byte, dan berhenti begitu
+	// posisi melewati batas.
+	if (TextSectionSize < sizeof(uint64_t)) return 0;
 	auto TotalDirCount = Utils::Memory::ReadBuffer<uint64_t>(TextSection + 0x00); TextSection += sizeof(TotalDirCount);
+	const int64_t TextBodySize = (int64_t)TextSectionSize - (int64_t)sizeof(uint64_t);
 
 	FileData _DataFileinfo; EntryDirInfo _DIRinfo = {};
 	int64_t DirCurrentIndex = 0, CurrentFileInfoPos = 0;
@@ -83,19 +89,24 @@ int Handler::HandleTextSection(uint8_t* TextSection, C_Array<PakFileInfo>* _File
 
 	while (DirCurrentIndex++ < TotalDirCount)
 	{
-		CurrDirBlockSize = _DIRinfo.Parse(TextSection + CurrentFileInfoPos);
-		if (CurrDirBlockSize <= 0)
+		size_t remaining = CurrentFileInfoPos < TextBodySize ? (size_t)(TextBodySize - CurrentFileInfoPos) : 0;
+		if (remaining < sizeof(int32_t)) break;
+		CurrDirBlockSize = _DIRinfo.Parse(TextSection + CurrentFileInfoPos, remaining);
+		if (CurrDirBlockSize <= 0 || CurrDirBlockSize > (int64_t)remaining)
 		{
 			PRINT(PrintType_ERROR, "Pak DIR Info Parsing Failed,Index: %04lld, Status: %02lld\n", DirCurrentIndex, CurrDirBlockSize);
 			break;
 		}
 		CurrentFileInfoPos += CurrDirBlockSize;
+		if (_DIRinfo.FileCount < 0) break;
 
 		for (size_t FileIndex = 0; FileIndex < _DIRinfo.FileCount; FileIndex++)
 		{
 
-			CurrDirBlockSize = _DataFileinfo.Parse(TextSection + CurrentFileInfoPos, &_PakManager->GetPakFileInfo()->Header);
-			if (CurrDirBlockSize <= 0)
+			remaining = CurrentFileInfoPos < TextBodySize ? (size_t)(TextBodySize - CurrentFileInfoPos) : 0;
+			if (remaining < sizeof(int32_t)) break;
+			CurrDirBlockSize = _DataFileinfo.Parse(TextSection + CurrentFileInfoPos, &_PakManager->GetPakFileInfo()->Header, remaining);
+			if (CurrDirBlockSize <= 0 || CurrDirBlockSize > (int64_t)remaining)
 			{
 				PRINT(PrintType_ERROR, "Pak Entry Meta Info Parsing Failed, Index: %04u, Status: %02lld\n", FileIndex, CurrDirBlockSize);
 				break;
@@ -103,7 +114,10 @@ int Handler::HandleTextSection(uint8_t* TextSection, C_Array<PakFileInfo>* _File
 			CurrentFileInfoPos += CurrDirBlockSize;
 
 
-			if (_DataFileinfo.DataIndex > _IndexHeader->NumEntries)
+			// Off-by-one: DataIndex == NumEntries lolos cek ">" lalu
+			// data()[NumEntries] baca satu elemen melewati akhir array.
+			if (_DataFileinfo.DataIndex < 0 ||
+				(uint32_t)_DataFileinfo.DataIndex >= _IndexHeader->NumEntries)
 			{
 				PRINT(PrintType_ERROR, "Invalid Data Index, Index %02d, FilePath: %s\n", _DataFileinfo.DataIndex, TempFileName.data());
 				continue;
@@ -168,6 +182,13 @@ int Handler::HandleEntryEx(FILE* OutFile, PakFileInfo* _FileInfo)
 	{
 		static C_Array<int> BlockIndices;
 		_PakManager->GetBlockIndices(&_FileInfo->entry, &BlockIndices, true);
+		// GetBlockIndices bisa mengembalikan daftar lebih pendek kalau
+		// alokasinya gagal: BlockIndices[Indx] di bawah jadi OOB read.
+		if ((int)BlockIndices.size() != _FileInfo->entry.CompressionBlocks.size)
+		{
+			PRINT(PrintType_ERROR, "Block Indices Mismatch, Status: %04d", (int)BlockIndices.size());
+			return -1;
+		}
 
 		for (int Indx = 0; Indx < _FileInfo->entry.CompressionBlocks.size; Indx++)
 		{
@@ -213,7 +234,23 @@ int Handler::HandleCompressedEntry(PakFileInfo* _FileInfo, PakCompressedBlock* B
 	if (BlockSize <= 0) return -1;
 	size_t BlockReadSize = _FileInfo->entry.bEncrypted == 0x01 ? Utils::Misc::Align(BlockSize, 16) : BlockSize;
 
+	// Blok di luar file (offset/ukuran korup) ditolak sebelum baca.
+	int64_t fileSize = _PakManager->GetSize();
+	if (Block->CompressedStart < 0 || (uint64_t)Block->CompressedStart >= (uint64_t)fileSize ||
+		BlockReadSize > (size_t)(fileSize - Block->CompressedStart))
+	{
+		PRINT(PrintType_ERROR, "Compressed Block Out of File Bounds, Start: 0x%llx[%u]", Block->CompressedStart, BlockReadSize);
+		return -1;
+	}
+
 	CompressedMemory.reserve(BlockReadSize); UnCompressedMemory.reserve(_FileInfo->entry.CompressionBlockSize);
+	// reserve() gagal diam-diam: data() NULL lalu Read/decompress ke
+	// NULL = segfault. Cek dulu.
+	if (!CompressedMemory.data() || !UnCompressedMemory.data())
+	{
+		PRINT(PrintType_ERROR, "Failed To Allocate Block Buffers");
+		return -1;
+	}
 
 	if (_PakManager->Read(Block->CompressedStart, CompressedMemory.data(), BlockReadSize) != BlockReadSize)
 	{
@@ -300,8 +337,17 @@ int Handler::ReadVerifyEntryContent(PakEntry* _entry, C_Array<uint8_t>* _Content
 	}
 	if (EntrySize <= 0) return true;
 
+	// Validasi terhadap ukuran file SEBELUM reserve: entri korup bisa
+	// mengklaim offset/ukuran di luar file; reserve sebesar itu lalu
+	// fread ke buffer NULL (malloc gagal) = segfault.
+	int64_t fileSize = _PakManager->GetSize();
+	if (EntryStart < 0 || (uint64_t)EntryStart >= (uint64_t)fileSize ||
+		EntrySize > (size_t)(fileSize - EntryStart))
+		return -1;/*Out of File Bounds*/
+
 	_ContentBuffer->reserve(EntrySize);
-	if (_PakManager->Read(EntryStart, _ContentBuffer->data(), EntrySize) != EntrySize) return -1;/*Read Failure*/
+	if (!_ContentBuffer->data() ||
+		_PakManager->Read(EntryStart, _ContentBuffer->data(), EntrySize) != EntrySize) return -1;/*Read Failure*/
 	_ContentBuffer->resize(EntrySize);
 
 	// Patch 6 (see README-PATCHES.md): the index Hash is the SHA-1 of the
