@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:background="@color/istana_bg"
@@ -87,6 +88,45 @@
             android:textColor="@android:color/white" />
     </LinearLayout>
 
+    <!-- Aksi pak: urutkan / ringkasan / OBB -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="8dp"
+        android:orientation="horizontal">
+
+        <Button
+            android:id="@+id/btnSort"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_marginEnd="8dp"
+            android:layout_weight="1"
+            android:backgroundTint="@color/istana_teal"
+            android:enabled="false"
+            android:text="Urutkan: Bawaan"
+            android:textColor="@android:color/white" />
+
+        <Button
+            android:id="@+id/btnSummary"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_marginEnd="8dp"
+            android:layout_weight="1"
+            android:backgroundTint="@color/istana_teal"
+            android:enabled="false"
+            android:text="Ringkasan"
+            android:textColor="@android:color/white" />
+
+        <Button
+            android:id="@+id/btnPickObb"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:backgroundTint="@color/istana_teal"
+            android:text="Pilih .obb"
+            android:textColor="@android:color/white" />
+    </LinearLayout>
+
     <TextView
         android:id="@+id/tvHeaderInfo"
         android:layout_width="match_parent"
@@ -114,6 +154,22 @@
         android:layout_marginTop="6dp"
         android:textColor="@color/istana_muted"
         android:textSize="12sp" />
+
+    <!-- Chip kategori (port tampilan daftar pak tahubulat) -->
+    <HorizontalScrollView
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="6dp"
+        android:scrollbars="none">
+
+        <com.google.android.material.chip.ChipGroup
+            android:id="@+id/chipGroupKategori"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            app:selectionRequired="true"
+            app:singleLine="true"
+            app:singleSelection="true" />
+    </HorizontalScrollView>
 
     <androidx.recyclerview.widget.RecyclerView
         android:id="@+id/rvEntries"
