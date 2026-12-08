@@ -111,6 +111,13 @@ static int LoadPakInternal(FILE* pakFile, PakLoadData* loadData, std::string* ou
     mgr->GetGameID() = gameId;
 
     PRINT(PrintType_INFO, "Pak Version: %u", header->Version);
+    // Versi di atas yang dikenal parser (0x0E, BlockDynEncryption):
+    // layout bisa berbeda — tidak langsung ditolak (cabang versi di parser
+    // bersifat >= sehingga versi baru yang kompatibel tetap jalan), tapi
+    // dicatat supaya misparse bisa dilacak. Bounds check di bawah mengubah
+    // misparse jadi error bersih, bukan crash.
+    if (header->Version > (uint32_t)PakFile_Version::BlockDynEncryption)
+        PRINT(PrintType_WARNING, "Unknown pak version %u (newer than 0x0E), layout may differ", header->Version);
     Offsets::Init(gameId, header->Version);
 
     if (mgr->InitIndexInfo() != 1) {
@@ -149,17 +156,23 @@ static int LoadPakInternal(FILE* pakFile, PakLoadData* loadData, std::string* ou
         return PAK_ERR_ENTRIES;
     }
 
-    int64_t entryEnd = mgr->GetIndexEntries(&loadData->IndexEntries, &loadData->IndexHeader);
-    if (entryEnd <= 0) {
+    int64_t entryEnd = mgr->GetIndexEntries(&loadData->IndexEntries, &loadData->IndexHeader,
+                                             loadData->IndexData.size());
+    // Entri yang ter-parse tidak boleh melewati akhir buffer index:
+    // kalau iya, layout index tidak seperti yang diharapkan parser
+    // (file korup / format versi baru) — tolak bersih.
+    if (entryEnd <= 0 || (uint64_t)entryEnd > loadData->IndexData.size()) {
         if (outError) *outError = "GetIndexEntries failed";
         return PAK_ERR_INDEX_ENTRIES;
     }
 
     loadData->TextSection = nullptr;
+    loadData->TextSectionSize = 0;
     if (Offsets::Game_ID == GameID::PUBGM_CN ||
         header->Version >= (int)PakFile_Version::IndexTextSection) {
         loadData->TextSection = mgr->GetTextSection(
-            loadData->IndexHeader.FileEntryList + entryEnd, &loadData->IndexData);
+            loadData->IndexHeader.FileEntryList + entryEnd, &loadData->IndexData,
+            &loadData->TextSectionSize);
         if (loadData->TextSection == nullptr) {
             if (outError) *outError = "GetTextSection failed";
             return PAK_ERR_TEXT_SECTION;
@@ -171,12 +184,15 @@ static int LoadPakInternal(FILE* pakFile, PakLoadData* loadData, std::string* ou
 // Resolve full entry names the same way Unpacker/Handler.hpp does
 // (text-section loop for v>=10, data-section loop for older paks),
 // but collect them instead of writing files.
-static void CollectEntryNames(PakManager* mgr, PakLoadData* loadData,
+// Returns false kalau alokasi nama gagal (jangan kembalikan daftar kosong
+// yang dikira sukses).
+static bool CollectEntryNames(PakManager* mgr, PakLoadData* loadData,
                               std::vector<PakEntryInfo>* out) {
     out->clear();
     out->reserve(loadData->IndexHeader.NumEntries);
     C_Array<char> tmpName;
     tmpName.reserve(512);
+    if (!tmpName.data()) return false;
 
     auto pushOne = [&](PakFileInfo* fi) {
         PakEntryInfo info;
@@ -193,22 +209,35 @@ static void CollectEntryNames(PakManager* mgr, PakLoadData* loadData,
     };
 
     if (loadData->TextSection != nullptr) {
+        // Text section dibatasi ukurannya (lihat GetTextSection): tanpa
+        // batas, record korup / layout versi baru bikin parse jalan
+        // melewati akhir buffer (heap OOB read -> SIGSEGV).
+        if (loadData->TextSectionSize < sizeof(uint64_t)) return false;
         uint8_t* textSection = loadData->TextSection;
         uint64_t totalDirCount = Utils::Memory::ReadBuffer<uint64_t>(textSection);
         textSection += sizeof(totalDirCount);
+        const int64_t textSize = (int64_t)loadData->TextSectionSize - (int64_t)sizeof(uint64_t);
         FileData dataFileInfo;
         EntryDirInfo dirInfo = {};
         int64_t dirIndex = 0, pos = 0;
         while (dirIndex++ < (int64_t)totalDirCount) {
-            int64_t blockSize = dirInfo.Parse(textSection + pos);
-            if (blockSize <= 0) break;
+            size_t remaining = pos < textSize ? (size_t)(textSize - pos) : 0;
+            if (remaining < sizeof(int32_t)) break;
+            int64_t blockSize = dirInfo.Parse(textSection + pos, remaining);
+            if (blockSize <= 0 || blockSize > (int64_t)remaining) break;
             pos += blockSize;
+            if (dirInfo.FileCount < 0) break;
             for (size_t f = 0; f < (size_t)dirInfo.FileCount; f++) {
+                remaining = pos < textSize ? (size_t)(textSize - pos) : 0;
+                if (remaining < sizeof(int32_t)) break;
                 blockSize = dataFileInfo.Parse(textSection + pos,
-                                               &mgr->GetPakFileInfo()->Header);
-                if (blockSize <= 0) break;
+                                               &mgr->GetPakFileInfo()->Header, remaining);
+                if (blockSize <= 0 || blockSize > (int64_t)remaining) break;
                 pos += blockSize;
-                if (dataFileInfo.DataIndex > (int64_t)loadData->IndexHeader.NumEntries)
+                // Off-by-one: DataIndex == NumEntries lolos cek ">" lalu
+                // data()[NumEntries] baca satu elemen melewati akhir array.
+                if (dataFileInfo.DataIndex < 0 ||
+                    (uint32_t)dataFileInfo.DataIndex >= loadData->IndexHeader.NumEntries)
                     continue;
                 PakFileInfo* fi = &loadData->IndexEntries.data()[dataFileInfo.DataIndex];
                 fi->FileMeta = dataFileInfo;
@@ -233,6 +262,7 @@ static void CollectEntryNames(PakManager* mgr, PakLoadData* loadData,
         }
     }
     tmpName.clear();
+    return true;
 }
 
 int PakListEntries(const char* pakPath, PakHeaderInfo* outInfo,
@@ -255,8 +285,12 @@ int PakListEntries(const char* pakPath, PakHeaderInfo* outInfo,
             outInfo->mountPoint.assign(loadData.IndexHeader.MountPoint,
                                        loadData.IndexHeader.MountPointLength - 1);
     }
-    if (st == PAK_OK && outEntries)
-        CollectEntryNames(loadData._PakManager, &loadData, outEntries);
+    if (st == PAK_OK && outEntries) {
+        if (!CollectEntryNames(loadData._PakManager, &loadData, outEntries)) {
+            if (outError) *outError = "CollectEntryNames failed";
+            st = PAK_ERR_INDEX_ENTRIES;
+        }
+    }
     delete loadData._PakManager;
     Utils::IO::_CloseFile(f);
     return st;
@@ -289,7 +323,15 @@ int PakExtractAll(const char* pakPath, const char* outDir,
     int st = LoadPakInternal(f, &loadData, outError);
     if (st == PAK_OK) {
         // Pak file name without extension, like upstream PakHandler.
-        char* baseName = (char*)Utils::Memory::AllocMem(Utils::Text::GetStringLength(pakPath));
+        // +1 untuk NUL terminator; AllocMem bisa gagal -> cek NULL.
+        char* baseName = (char*)Utils::Memory::AllocMem(Utils::Text::GetStringLength(pakPath) + 1);
+        if (!baseName) {
+            if (outError) *outError = "out of memory";
+            delete loadData._PakManager;
+            Utils::IO::_CloseFile(f);
+            if (savedCwd[0]) chdir(savedCwd);
+            return PAK_ERR_EXTRACT;
+        }
         Utils::IO::GetFileNameWithoutExt(pakPath, baseName);
         loadData._PakFileName = baseName;
 
