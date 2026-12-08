@@ -73,7 +73,7 @@ jobs:
       - name: Buat tag v<versionName> (kalau belum ada)
         run: |
           TAG="v${{ steps.version.outputs.version }}"
-          if git rev-parse "$TAG" >/dev/null 2>&1; then
+          if git ls-remote --tags origin "$TAG" | grep -q .; then
             echo "Tag $TAG sudah ada, lanjut."
           else
             git tag "$TAG"
