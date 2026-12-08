@@ -1,9 +1,4 @@
 #pragma once
-// Plain C++ API over the vendored PR-Pak-Tool engine (prpak/).
-// No JNI types here, so the same code is testable on Linux with a
-// small harness. The JNI layer (pak_jni.cpp) is a thin wrapper that
-// converts these structs to JSON / Java calls.
-
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -46,8 +41,7 @@ typedef void (*PakLogCallback)(int type, const char* msg);
 void PakSetLogCallback(PakLogCallback cb);
 
 int PakListEntries(const char* pakPath, PakHeaderInfo* outInfo,
-                   std::vector<PakEntryInfo>* outEntries,
-                   std::string* outError);
+                   std::vector<PakEntryInfo>* outEntries, std::string* outError);
 
 int PakExtractAll(const char* pakPath, const char* outDir,
                   std::string* outExtractRoot, std::string* outError);
@@ -62,12 +56,11 @@ const char* PakErrorString(int code);
 
 // === REPACK / INJECT API ===
 struct PakRepackConfig {
-    int compressionMethod = 1;   // 0=none, 1=zlib, 6=zstd
+    int compressionMethod = 1;   // 0=none, 1=zlib (Zstd dihapus karena tidak ada source compress)
     int compressionLevel = 9;
-    int encryptionFlag = 1;      // 1 = encrypted
-    int encryptionKeyId = 52;    // Default SM4-52 salt
-    int encryptionMode = 17;     // 17=SM4, 18=LITE, 52=static
-    std::string mode = "catcryp";
+    int encryptionFlag = 1;      
+    int encryptionKeyId = 52;    
+    int encryptionMode = 17;     
 };
 
 int PakRepackAll(const char* refPakPath, const char* injectDir,
