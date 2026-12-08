@@ -10,6 +10,9 @@ import androidx.recyclerview.widget.RecyclerView
 
 class EntriesAdapter : ListAdapter<PakEntry, EntriesAdapter.EntryViewHolder>(DIFF) {
 
+    /** Dipanggil saat satu baris diketuk (detail + pratinjau entri). */
+    var onItemClick: ((PakEntry) -> Unit)? = null
+
     companion object {
         private val DIFF = object : DiffUtil.ItemCallback<PakEntry>() {
             override fun areItemsTheSame(old: PakEntry, new: PakEntry) = old.name == new.name
@@ -36,13 +39,17 @@ class EntriesAdapter : ListAdapter<PakEntry, EntriesAdapter.EntryViewHolder>(DIF
             append(formatSize(entry.size))
             append("  •  ")
             append(entry.compressionLabel)
+            append("  •  ")
+            append(PubgPak.categoryOf(entry.name).label)
             if (entry.encrypted == 1) append("  •  Terenkripsi")
             if (entry.directory.isNotEmpty()) {
                 append("\n")
                 append(entry.directory)
             }
         }
-        holder.tvHash.text = "SHA-1: ${entry.hash.take(16)}…"
+        holder.tvHash.text = if (entry.hash.isEmpty()) "SHA-1: —"
+            else "SHA-1: ${entry.hash.take(16)}…"
+        holder.itemView.setOnClickListener { onItemClick?.invoke(entry) }
     }
 
     private fun formatSize(bytes: Long): String = when {
