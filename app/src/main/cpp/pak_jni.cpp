@@ -56,24 +56,58 @@ JNIEXPORT jint JNI_OnLoad(JavaVM* vm, void* /*reserved*/) {
 static std::string JsonEscape(const std::string& s) {
     std::string out;
     out.reserve(s.size() + 8);
-    for (char c : s) {
-        switch (c) {
-            case '"':  out += "\\\""; break;
-            case '\\': out += "\\\\"; break;
-            case '\n': out += "\\n";  break;
-            case '\r': out += "\\r";  break;
-            case '\t': out += "\\t";  break;
-            default:
-                if ((unsigned char)c < 0x20) {
-                    char buf[8];
-                    snprintf(buf, sizeof(buf), "\\u%04x", c);
-                    out += buf;
-                } else {
-                    out += c;
-                }
+    // Nama entri di dalam .pak adalah byte mentah: bisa mengandung byte
+    // yang bukan UTF-8 valid. NewStringUTF gagal (return NULL) untuk byte
+    // seperti itu, dan seluruh JSON list/extract jadi null di Kotlin.
+    // Jadi byte yang tidak membentuk UTF-8 valid diganti U+FFFD.
+    for (size_t i = 0; i < s.size();) {
+        unsigned char c = (unsigned char)s[i];
+        if (c < 0x80) {
+            switch (c) {
+                case '"':  out += "\\\""; break;
+                case '\\': out += "\\\\"; break;
+                case '\n': out += "\\n";  break;
+                case '\r': out += "\\r";  break;
+                case '\t': out += "\\t";  break;
+                default:
+                    if (c < 0x20) {
+                        char buf[8];
+                        snprintf(buf, sizeof(buf), "\\u%04x", c);
+                        out += buf;
+                    } else {
+                        out += (char)c;
+                    }
+            }
+            i++;
+            continue;
+        }
+        // Urutan multi-byte UTF-8: validasi panjang + continuation byte.
+        size_t len = (c >= 0xF0) ? 4 : (c >= 0xE0) ? 3 : (c >= 0xC2) ? 2 : 0;
+        bool valid = len > 0 && i + len <= s.size();
+        for (size_t k = 1; valid && k < len; k++)
+            valid = ((unsigned char)s[i + k] & 0xC0) == 0x80;
+        if (valid) {
+            out.append(s, i, len);
+            i += len;
+        } else {
+            out += "\xEF\xBF\xBD";  // U+FFFD
+            i++;
         }
     }
     return out;
+}
+
+// NewStringUTF bisa return NULL (OOM / string terlalu besar). Kalau itu
+// terjadi, kembalikan JSON error kecil supaya Kotlin dapat pesan error
+// yang bisa ditampilkan, bukan null yang jadi NPE.
+static jstring NewJsonString(JNIEnv* env, const std::string& json) {
+    jstring j = env->NewStringUTF(json.c_str());
+    if (j) return j;
+    env->ExceptionClear();
+    jstring fallback = env->NewStringUTF(
+        "{\"ok\":false,\"code\":-10,\"error\":\"out of memory\","
+        "\"detail\":\"hasil terlalu besar untuk dikembalikan\"}");
+    return fallback;  // bisa tetap NULL kalau OOM parah; Kotlin menangkapnya
 }
 
 static std::string EntriesToJson(const PakHeaderInfo& info,
@@ -149,7 +183,7 @@ Java_com_hozinking_pakunpacker_NativeLib_listEntries(
     std::string json = (st == PAK_OK)
         ? EntriesToJson(info, entries)
         : ErrorJson(st, error);
-    return env->NewStringUTF(json.c_str());
+    return NewJsonString(env, json);
 }
 
 extern "C" JNIEXPORT jstring JNICALL
@@ -167,7 +201,7 @@ Java_com_hozinking_pakunpacker_NativeLib_extractAll(
     } else {
         json = ErrorJson(st, error);
     }
-    return env->NewStringUTF(json.c_str());
+    return NewJsonString(env, json);
 }
 
 extern "C" JNIEXPORT jstring JNICALL
@@ -195,5 +229,5 @@ Java_com_hozinking_pakunpacker_NativeLib_verifyResults(
         j += "}";
     }
     j += "]}";
-    return env->NewStringUTF(j.c_str());
+    return NewJsonString(env, j);
 }
