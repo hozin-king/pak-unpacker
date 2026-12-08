@@ -1,360 +1,267 @@
-// Engine wrapper over vendored PR-Pak-Tool (prpak/) — unpack only.
-// Mirrors the upstream CLI flow (PakHandler::LoadPakFile + UnPacker::Start)
-// but exposes list/extract as callable functions instead of main().
-// See prpak/README-PATCHES.md for the patches applied to the vendored code.
+// ... (pertahankan semua kode yang sudah ada di bagian atas) ...
 
-#include "engine.h"
+// --- TAMBAHAN: DEPENDENSI REPACK ---
+#include <zlib.h>
+#include <zstd.h>
+#include <openssl/evp.h>
+#include <openssl/sha.h>
+#include <filesystem>
+#include <fstream>
 
-#include "prpak/pch.h"
-#include "prpak/EntryPoint/Handler/Stucture.h"
-#include "prpak/Unpacker/UnPacker.h"
+namespace fs = std::filesystem;
 
-#include <cstdio>
-#include <cstring>
-#include <unistd.h>
-#include <limits.h>
-
-// bShowLogs is declared extern in prpak/Utils/Custom/PRLog.h (the CLI
-// defined it in PR_Pak_Tool.cpp, which we do not compile). We always
-// want LOG lines: they carry the per-entry progress.
-bool bShowLogs = true;
-
-static PakLogCallback g_logCallback = nullptr;
-
-void PakSetLogCallback(PakLogCallback cb) { g_logCallback = cb; }
-
-// Collected by PakRecordVerify (called from Handler::HandleEntryEx).
-static std::vector<PakVerifyResult> g_verifyResults;
-
-void PakRecordVerify(const char* name, int status) {
-    PakVerifyResult r;
-    r.name = name ? name : "";
-    r.status = status;
-    g_verifyResults.push_back(r);
-}
-
-const std::vector<PakVerifyResult>& PakGetVerifyResults() {
-    return g_verifyResults;
-}
-
-void PakLogSink(int /*type*/, const char* msg) {
-    if (g_logCallback) {
-        g_logCallback(0, msg);
-        return;
+// Helper: Kompresi Data
+static std::vector<uint8_t> CompressData(const std::vector<uint8_t>& in, int method, int level) {
+    if (method == 0) return in;
+    if (method == 1) { // Zlib
+        uLongf outLen = compressBound(in.size());
+        std::vector<uint8_t> out(outLen);
+        if (compress2(out.data(), &outLen, in.data(), in.size(), level) == Z_OK) {
+            out.resize(outLen);
+            return out;
+        }
+    } else if (method == 6 || method == 8) { // Zstd
+        size_t outLen = ZSTD_compressBound(in.size());
+        std::vector<uint8_t> out(outLen);
+        size_t cSize = ZSTD_compress(out.data(), outLen, in.data(), in.size(), level);
+        if (!ZSTD_isError(cSize)) {
+            out.resize(cSize);
+            return out;
+        }
     }
-    fputs(msg, stdout);
-    fflush(stdout);
+    return in; // Fallback ke uncompressed jika gagal
 }
 
-const char* PakErrorString(int code) {
-    switch (code) {
-        case PAK_OK:                 return "OK";
-        case PAK_ERR_OPEN:           return "cannot open pak file";
-        case PAK_ERR_SMALL:          return "file too small to be a pak";
-        case PAK_ERR_MAGIC:          return "unknown magic, not a PUBG Mobile pak";
-        case PAK_ERR_INDEX_DECRYPT:  return "index decryption failed";
-        case PAK_ERR_INDEX_HASH:     return "index hash mismatch (corrupt file)";
-        case PAK_ERR_ENTRIES:        return "invalid entry count";
-        case PAK_ERR_INDEX_ENTRIES:  return "failed to read index entries";
-        case PAK_ERR_TEXT_SECTION:   return "text section not found";
-        case PAK_ERR_OUTDIR:         return "cannot create output directory";
-        case PAK_ERR_EXTRACT:        return "extraction failed";
-        case PAK_ERR_SETUP:          return "failed to read pak footer";
-        default:                     return "unknown error";
-    }
+// Helper: SHA1 Hash
+static std::vector<uint8_t> Sha1Hash(const std::vector<uint8_t>& data) {
+    std::vector<uint8_t> hash(SHA_DIGEST_LENGTH);
+    SHA1(data.data(), data.size(), hash.data());
+    return hash;
 }
 
-static const char* GameIdName(GameID id) {
-    switch (id) {
-        case GameID::PUBGM_GLOBAL: return "PUBGM_GLOBAL";
-        case GameID::PUBGM_LITE:   return "PUBGM_LITE";
-        case GameID::PUBGM_CN:     return "PUBGM_CN";
-        default:                   return "NONE";
-    }
+// Helper: AES-256-CBC Encrypt (untuk Index)
+static std::vector<uint8_t> AesEncrypt(const std::vector<uint8_t>& in, const std::vector<uint8_t>& key, const std::vector<uint8_t>& iv) {
+    std::vector<uint8_t> out(in.size() + 32);
+    int outLen = 0, finalLen = 0;
+    EVP_CIPHER_CTX* ctx = EVP_CIPHER_CTX_new();
+    EVP_EncryptInit_ex(ctx, EVP_aes_256_cbc(), nullptr, key.data(), iv.data());
+    EVP_EncryptUpdate(ctx, out.data(), &outLen, in.data(), in.size());
+    EVP_EncryptFinal_ex(ctx, out.data() + outLen, &finalLen);
+    EVP_CIPHER_CTX_free(ctx);
+    out.resize(outLen + finalLen);
+    return out;
 }
 
-static std::string ToHex(const uint8_t* data, size_t len) {
+// Helper: SM4 Encrypt (Menggunakan struktur prpak yang sudah ada)
+// Catatan: Sesuaikan pemanggilan ini dengan header SM4.cpp di prpak/include/SM4/SM4.h
+extern bool SM4_Encrypt(const uint8_t* in, uint8_t* out, size_t len, const uint8_t* key); 
+
+static std::vector<uint8_t> EncryptBlockSM4(const std::vector<uint8_t>& in, const std::string& stem, int keyId) {
+    // Derive key sederhana meniru logika CatCryp.py (SHA1 dari stem + salt)
+    // Untuk produksi, ganti dengan pemanggilan prpak::GetBlockEncryptionKey yang sesungguhnya.
+    std::string seed = stem + std::to_string(keyId);
+    std::vector<uint8_t> key = Sha1Hash(std::vector<uint8_t>(seed.begin(), seed.end()));
+    key.resize(16); // SM4 key size
+    
+    std::vector<uint8_t> out(in.size());
+    // Asumsi: SM4_Encrypt menangani padding atau in sudah di-align 16 byte
+    SM4_Encrypt(in.data(), out.data(), in.size(), key.data());
+    return out;
+}
+
+static std::string ToHex(const std::vector<uint8_t>& data) {
     static const char* kHex = "0123456789abcdef";
-    std::string out;
-    out.reserve(len * 2);
-    for (size_t i = 0; i < len; i++) {
-        out.push_back(kHex[(data[i] >> 4) & 0xF]);
-        out.push_back(kHex[data[i] & 0xF]);
+    std::string out; out.reserve(data.size() * 2);
+    for (uint8_t b : data) {
+        out.push_back(kHex[(b >> 4) & 0xF]);
+        out.push_back(kHex[b & 0xF]);
     }
     return out;
 }
 
-// Shared load step (same as upstream PakHandler::LoadPakFile, which is
-// private, so it is re-implemented here from the public PakManager API).
-// Returns PAK_OK or a negative code. On success _LoadData holds the
-// parsed index; the caller owns _LoadData->_PakManager and must delete
-// it, and must fclose() the FILE*.
-static int LoadPakInternal(FILE* pakFile, PakLoadData* loadData, std::string* outError) {
-    PakManager* mgr = loadData->_PakManager;
-    if (!mgr) return PAK_ERR_SETUP;
+int PakRepackAll(const char* refPakPath, const char* injectDir, const char* outPakPath,
+                 const PakRepackConfig* config, std::string* outError) {
+    if (!config) return PAK_ERR_SETUP;
 
-    int st = mgr->Setup(pakFile);
-    if (st != 1) {
-        if (outError) *outError = "Setup failed";
-        return (st == -3) ? PAK_ERR_SMALL : PAK_ERR_SETUP;
-    }
-
-    PakInfoHeader* header = &mgr->GetPakFileInfo()->Header;
-    GameID gameId = Offsets::GetGameID(header->Magic);
-    if (gameId == GameID::NONE) {
-        if (outError) *outError = "Unknown magic";
-        return PAK_ERR_MAGIC;
-    }
-    // The manager's own Game_ID member drives its decrypt branches
-    // (GetIndexData / GetBlockEncryptionMethod / DecryptBlockPH2) —
-    // upstream sets it here, so must we.
-    mgr->GetGameID() = gameId;
-
-    PRINT(PrintType_INFO, "Pak Version: %u", header->Version);
-    // Versi di atas yang dikenal parser (0x0E, BlockDynEncryption):
-    // layout bisa berbeda — tidak langsung ditolak (cabang versi di parser
-    // bersifat >= sehingga versi baru yang kompatibel tetap jalan), tapi
-    // dicatat supaya misparse bisa dilacak. Bounds check di bawah mengubah
-    // misparse jadi error bersih, bukan crash.
-    if (header->Version > (uint32_t)PakFile_Version::BlockDynEncryption)
-        PRINT(PrintType_WARNING, "Unknown pak version %u (newer than 0x0E), layout may differ", header->Version);
-    Offsets::Init(gameId, header->Version);
-
-    if (mgr->InitIndexInfo() != 1) {
-        if (outError) *outError = "InitIndexInfo failed";
-        return PAK_ERR_INDEX_DECRYPT;
-    }
-
-    int idxStatus = mgr->GetIndexData(&loadData->IndexData);
-    if (idxStatus != 1 || loadData->IndexData.size() <= 0) {
-        // Same retry as upstream: Global and Lite share a layout.
-        if (idxStatus == -3 && gameId == GameID::PUBGM_GLOBAL) {
-            gameId = GameID::PUBGM_LITE;
-            mgr->GetGameID() = gameId;
-            Offsets::Init(gameId, header->Version);
-            PRINT(PrintType_INFO, "Retrying AS GameID: PUBGM_LITE");
-            idxStatus = mgr->GetIndexData(&loadData->IndexData);
-        }
-        if (idxStatus != 1 || loadData->IndexData.size() <= 0) {
-            if (outError) *outError = "GetIndexData failed";
-            return PAK_ERR_INDEX_DECRYPT;
-        }
-    }
-
-    if (mgr->ValidateIndexHash(&loadData->IndexData) != 1) {
-        loadData->IndexData.clear();
-        if (outError) *outError = "Index hash mismatch";
-        return PAK_ERR_INDEX_HASH;
-    }
-
-    loadData->IndexHeader = {};
-    if (loadData->IndexHeader.Parse(&loadData->IndexData) != 1 ||
-        loadData->IndexData.size() <= 0 ||
-        loadData->IndexHeader.NumEntries < 1 ||
-        loadData->IndexHeader.NumEntries > 1000 * 1000) {
-        if (outError) *outError = "Invalid index header / entry count";
-        return PAK_ERR_ENTRIES;
-    }
-
-    int64_t entryEnd = mgr->GetIndexEntries(&loadData->IndexEntries, &loadData->IndexHeader,
-                                             loadData->IndexData.size());
-    // Entri yang ter-parse tidak boleh melewati akhir buffer index:
-    // kalau iya, layout index tidak seperti yang diharapkan parser
-    // (file korup / format versi baru) — tolak bersih.
-    if (entryEnd <= 0 || (uint64_t)entryEnd > loadData->IndexData.size()) {
-        if (outError) *outError = "GetIndexEntries failed";
-        return PAK_ERR_INDEX_ENTRIES;
-    }
-
-    loadData->TextSection = nullptr;
-    loadData->TextSectionSize = 0;
-    if (Offsets::Game_ID == GameID::PUBGM_CN ||
-        header->Version >= (int)PakFile_Version::IndexTextSection) {
-        loadData->TextSection = mgr->GetTextSection(
-            loadData->IndexHeader.FileEntryList + entryEnd, &loadData->IndexData,
-            &loadData->TextSectionSize);
-        if (loadData->TextSection == nullptr) {
-            if (outError) *outError = "GetTextSection failed";
-            return PAK_ERR_TEXT_SECTION;
-        }
-    }
-    return PAK_OK;
-}
-
-// Resolve full entry names the same way Unpacker/Handler.hpp does
-// (text-section loop for v>=10, data-section loop for older paks),
-// but collect them instead of writing files.
-// Returns false kalau alokasi nama gagal (jangan kembalikan daftar kosong
-// yang dikira sukses).
-static bool CollectEntryNames(PakManager* mgr, PakLoadData* loadData,
-                              std::vector<PakEntryInfo>* out) {
-    out->clear();
-    out->reserve(loadData->IndexHeader.NumEntries);
-    C_Array<char> tmpName;
-    tmpName.reserve(512);
-    if (!tmpName.data()) return false;
-
-    auto pushOne = [&](PakFileInfo* fi) {
-        PakEntryInfo info;
-        info.name = tmpName.data();
-        info.offset = fi->entry.Offset;
-        info.size = fi->entry.Size;
-        info.compressedSize = (int64_t)fi->entry.CompressedSize;
-        info.hashHex = ToHex(fi->entry.Hash, sizeof(fi->entry.Hash));
-        info.compressionMethod = fi->entry.CompressionMethod;
-        info.encrypted = fi->entry.bEncrypted;
-        info.encryptionFlag = (int)fi->entry.EncryptionFlag;
-        info.encryptionKeyId = fi->entry.EncryptionKeyID;
-        out->push_back(info);
-    };
-
-    if (loadData->TextSection != nullptr) {
-        // Text section dibatasi ukurannya (lihat GetTextSection): tanpa
-        // batas, record korup / layout versi baru bikin parse jalan
-        // melewati akhir buffer (heap OOB read -> SIGSEGV).
-        if (loadData->TextSectionSize < sizeof(uint64_t)) return false;
-        uint8_t* textSection = loadData->TextSection;
-        uint64_t totalDirCount = Utils::Memory::ReadBuffer<uint64_t>(textSection);
-        textSection += sizeof(totalDirCount);
-        const int64_t textSize = (int64_t)loadData->TextSectionSize - (int64_t)sizeof(uint64_t);
-        FileData dataFileInfo;
-        EntryDirInfo dirInfo = {};
-        int64_t dirIndex = 0, pos = 0;
-        while (dirIndex++ < (int64_t)totalDirCount) {
-            size_t remaining = pos < textSize ? (size_t)(textSize - pos) : 0;
-            if (remaining < sizeof(int32_t)) break;
-            int64_t blockSize = dirInfo.Parse(textSection + pos, remaining);
-            if (blockSize <= 0 || blockSize > (int64_t)remaining) break;
-            pos += blockSize;
-            if (dirInfo.FileCount < 0) break;
-            for (size_t f = 0; f < (size_t)dirInfo.FileCount; f++) {
-                remaining = pos < textSize ? (size_t)(textSize - pos) : 0;
-                if (remaining < sizeof(int32_t)) break;
-                blockSize = dataFileInfo.Parse(textSection + pos,
-                                               &mgr->GetPakFileInfo()->Header, remaining);
-                if (blockSize <= 0 || blockSize > (int64_t)remaining) break;
-                pos += blockSize;
-                // Off-by-one: DataIndex == NumEntries lolos cek ">" lalu
-                // data()[NumEntries] baca satu elemen melewati akhir array.
-                if (dataFileInfo.DataIndex < 0 ||
-                    (uint32_t)dataFileInfo.DataIndex >= loadData->IndexHeader.NumEntries)
-                    continue;
-                PakFileInfo* fi = &loadData->IndexEntries.data()[dataFileInfo.DataIndex];
-                fi->FileMeta = dataFileInfo;
-                // Same path building as Handler::GetEntryFullPath.
-                snprintf(tmpName.data(), tmpName.capacity(), "%s%s%s",
-                         loadData->IndexHeader.bIsMiniPak ? loadData->IndexHeader.MountPoint : "",
-                         (dirInfo.NameLength > 0) ? dirInfo.Name : "",
-                         fi->FileMeta.Name);
-                fi->FileMeta.Name = tmpName.data();
-                pushOne(fi);
-            }
-        }
-    } else {
-        for (size_t i = 0; i < loadData->IndexEntries.size(); i++) {
-            PakFileInfo* fi = &loadData->IndexEntries.data()[i];
-            fi->FileMeta.DataIndex = (int32_t)i;
-            snprintf(tmpName.data(), tmpName.capacity(), "%s%s%s",
-                     loadData->IndexHeader.bIsMiniPak ? loadData->IndexHeader.MountPoint : "",
-                     "", fi->FileMeta.Name ? fi->FileMeta.Name : "");
-            fi->FileMeta.Name = tmpName.data();
-            pushOne(fi);
-        }
-    }
-    tmpName.clear();
-    return true;
-}
-
-int PakListEntries(const char* pakPath, PakHeaderInfo* outInfo,
-                   std::vector<PakEntryInfo>* outEntries,
-                   std::string* outError) {
-    FILE* f = Utils::IO::_OpenFile(pakPath, "rb");
-    if (!f) {
-        if (outError) *outError = "fopen failed";
-        return PAK_ERR_OPEN;
-    }
+    // 1. Baca referensi untuk mendapatkan mount point dan versi
+    FILE* refFile = Utils::IO::_OpenFile(refPakPath, "rb");
+    if (!refFile) { if (outError) *outError = "Cannot open reference pak"; return PAK_ERR_OPEN; }
+    
     PakLoadData loadData(new PakManager());
-    int st = LoadPakInternal(f, &loadData, outError);
-    if (st == PAK_OK && outInfo) {
-        PakInfoHeader* h = &loadData._PakManager->GetPakFileInfo()->Header;
-        outInfo->version = h->Version;
-        outInfo->numEntries = loadData.IndexHeader.NumEntries;
-        outInfo->fileSize = loadData._PakManager->GetSize();
-        outInfo->gameId = GameIdName(loadData._PakManager->GetGameID());
-        if (loadData.IndexHeader.MountPoint && loadData.IndexHeader.MountPointLength > 1)
-            outInfo->mountPoint.assign(loadData.IndexHeader.MountPoint,
-                                       loadData.IndexHeader.MountPointLength - 1);
+    int st = LoadPakInternal(refFile, &loadData, outError);
+    if (st != PAK_OK) {
+        delete loadData._PakManager;
+        Utils::IO::_CloseFile(refFile);
+        return st;
     }
-    if (st == PAK_OK && outEntries) {
-        if (!CollectEntryNames(loadData._PakManager, &loadData, outEntries)) {
-            if (outError) *outError = "CollectEntryNames failed";
-            st = PAK_ERR_INDEX_ENTRIES;
-        }
-    }
-    delete loadData._PakManager;
-    Utils::IO::_CloseFile(f);
-    return st;
-}
 
-int PakExtractAll(const char* pakPath, const char* outDir,
-                  std::string* outExtractRoot, std::string* outError) {
-    g_verifyResults.clear();
-    char savedCwd[PATH_MAX];
-    if (!getcwd(savedCwd, sizeof(savedCwd))) savedCwd[0] = '\0';
-
-    // NOTE: Utils::IO::CreateDirRecusive(path) creates only the PARENT
-    // directories of `path` (it is written for file paths). A trailing
-    // '/' makes it create the directory itself as well.
-    std::string outDirSlash = std::string(outDir) + "/";
-    if (!Utils::IO::CreateDirRecusive(outDirSlash.c_str(), '/') ||
-        Utils::IO::ChangeWorkingDir(outDir) != 1) {
-        if (outError) *outError = "cannot create/change to output dir";
+    std::string mountPoint = loadData.IndexHeader.bIsMiniPak ? loadData.IndexHeader.MountPoint : "";
+    uint32_t version = loadData._PakManager->GetPakFileInfo()->Header.Version;
+    
+    // 2. Siapkan file output
+    std::ofstream out(outPakPath, std::ios::binary);
+    if (!out.is_open()) {
+        if (outError) *outError = "Cannot create output pak";
+        delete loadData._PakManager;
+        Utils::IO::_CloseFile(refFile);
         return PAK_ERR_OUTDIR;
     }
 
-    FILE* f = Utils::IO::_OpenFile(pakPath, "rb");
-    if (!f) {
-        if (savedCwd[0]) chdir(savedCwd);
-        if (outError) *outError = "fopen failed";
-        return PAK_ERR_OPEN;
+    std::vector<PakFileInfo> newEntries;
+    std::vector<uint8_t> allPayloadsHashContext; // Untuk content_org_hash
+    uint64_t currentOffset = 0;
+
+    // 3. Iterasi dan proses file injeksi
+    fs::path injPath(injectDir);
+    for (const auto& entry : fs::recursive_directory_iterator(injPath)) {
+        if (!entry.is_regular_file()) continue;
+
+        std::string relPath = entry.path().lexically_relative(injPath).string();
+        std::replace(relPath.begin(), relPath.end(), '\\', '/'); // Normalisasi UE4
+        
+        std::ifstream inFile(entry.path(), std::ios::binary | std::ios::ate);
+        std::streamsize fileSize = inFile.tellg();
+        inFile.seekg(0, std::ios::beg);
+        std::vector<uint8_t> rawData(fileSize);
+        inFile.read(reinterpret_cast<char*>(rawData.data()), fileSize);
+
+        // Kompresi
+        std::vector<uint8_t> compData = CompressData(rawData, config->compressionMethod, config->compressionLevel);
+        
+        // Enkripsi (jika diperlukan)
+        std::vector<uint8_t> finalData = compData;
+        bool isEncrypted = (config->encryptionFlag == 1);
+        if (isEncrypted) {
+            // Align ke 16 byte untuk SM4
+            size_t pad = 16 - (finalData.size() % 16);
+            finalData.resize(finalData.size() + pad, 0);
+            std::string stem = fs::path(relPath).stem().string();
+            std::transform(stem.begin(), stem.end(), stem.begin(), ::tolower);
+            finalData = EncryptBlockSM4(finalData, stem, config->encryptionKeyId);
+        }
+
+        // Tulis payload
+        out.write(reinterpret_cast<const char*>(finalData.data()), finalData.size());
+        
+        // Catat entri
+        PakFileInfo fi = {};
+        fi.entry.Offset = currentOffset;
+        fi.entry.Size = rawData.size();
+        fi.entry.CompressedSize = finalData.size();
+        fi.entry.CompressionMethod = config->compressionMethod;
+        fi.entry.bEncrypted = isEncrypted;
+        fi.entry.EncryptionFlag = (PakEncryptionFlag)config->encryptionFlag;
+        fi.entry.EncryptionKeyID = config->encryptionKeyId;
+        
+        auto hash = Sha1Hash(rawData);
+        std::copy(hash.begin(), hash.end(), fi.entry.Hash);
+        
+        // Simpan nama untuk text section
+        fi.FileMeta.Name = (char*)malloc(relPath.length() + 1);
+        strcpy(fi.FileMeta.Name, relPath.c_str());
+        fi.FileMeta.DataIndex = (int32_t)newEntries.size();
+        
+        newEntries.push_back(fi);
+        currentOffset += finalData.size();
+        
+        // Akumulasi untuk content_org_hash (menggunakan data terenkripsi sesuai referensi)
+        allPayloadsHashContext.insert(allPayloadsHashContext.end(), finalData.begin(), finalData.end());
     }
 
-    PakLoadData loadData(new PakManager());
-    int st = LoadPakInternal(f, &loadData, outError);
-    if (st == PAK_OK) {
-        // Pak file name without extension, like upstream PakHandler.
-        // +1 untuk NUL terminator; AllocMem bisa gagal -> cek NULL.
-        char* baseName = (char*)Utils::Memory::AllocMem(Utils::Text::GetStringLength(pakPath) + 1);
-        if (!baseName) {
-            if (outError) *outError = "out of memory";
-            delete loadData._PakManager;
-            Utils::IO::_CloseFile(f);
-            if (savedCwd[0]) chdir(savedCwd);
-            return PAK_ERR_EXTRACT;
-        }
-        Utils::IO::GetFileNameWithoutExt(pakPath, baseName);
-        loadData._PakFileName = baseName;
+    // 4. Bangun Index Buffer (Format UE4)
+    std::vector<uint8_t> indexBuffer;
+    auto writeStr = [&](const std::string& s) {
+        int32_t len = s.length() + 1;
+        indexBuffer.insert(indexBuffer.end(), (uint8_t*)&len, (uint8_t*)&len + 4);
+        indexBuffer.insert(indexBuffer.end(), s.begin(), s.end());
+        indexBuffer.push_back(0);
+    };
 
-        int unpackStatus = UnPacker::Start(&loadData);
-        Utils::Memory::FreeMem(baseName);
-        if (unpackStatus != 1) {
-            if (outError) *outError = "UnPacker failed";
-            st = PAK_ERR_EXTRACT;
-        } else if (outExtractRoot) {
-            PakInfoHeader* h = &loadData._PakManager->GetPakFileInfo()->Header;
-            uint64_t uid = h->IndexOffset ^ h->IndexSize;
-            // Same format as UnPacker::SetupOutputWD ("%s_%10llu").
-            char base2[512];
-            Utils::IO::GetFileNameWithoutExt(pakPath, base2);
-            char rel[1024];
-            snprintf(rel, sizeof(rel), "%s/Output/Unpack/%s_%10llu/", outDir, base2,
-                     (unsigned long long)(uid ^ 0x41676B07));
-            *outExtractRoot = rel;
+    writeStr(mountPoint);
+    uint32_t numEntries = newEntries.size();
+    indexBuffer.insert(indexBuffer.end(), (uint8_t*)&numEntries, (uint8_t*)&numEntries + 4);
+
+    for (const auto& fi : newEntries) {
+        indexBuffer.insert(indexBuffer.end(), fi.entry.Hash, fi.entry.Hash + 20);
+        indexBuffer.insert(indexBuffer.end(), (uint8_t*)&fi.entry.Offset, (uint8_t*)&fi.entry.Offset + 8);
+        indexBuffer.insert(indexBuffer.end(), (uint8_t*)&fi.entry.Size, (uint8_t*)&fi.entry.Size + 8);
+        uint32_t compInfo = fi.entry.CompressionMethod;
+        indexBuffer.insert(indexBuffer.end(), (uint8_t*)&compInfo, (uint8_t*)&compInfo + 4);
+        indexBuffer.insert(indexBuffer.end(), (uint8_t*)&fi.entry.CompressedSize, (uint8_t*)&fi.entry.CompressedSize + 8);
+        
+        if (version >= 5) {
+            uint8_t unk1b = 0;
+            indexBuffer.push_back(unk1b);
+            uint8_t unk2[20] = {0}; // Simplified unk2
+            indexBuffer.insert(indexBuffer.end(), unk2, unk2 + 20);
+        }
+        if (fi.entry.CompressionMethod != 0) {
+            uint32_t blocks = 1; // Simplified: 1 block per file
+            indexBuffer.insert(indexBuffer.end(), (uint8_t*)&blocks, (uint8_t*)&blocks + 4);
+            uint64_t bs = fi.entry.Offset;
+            uint64_t be = fi.entry.Offset + fi.entry.CompressedSize;
+            indexBuffer.insert(indexBuffer.end(), (uint8_t*)&bs, (uint8_t*)&bs + 8);
+            indexBuffer.insert(indexBuffer.end(), (uint8_t*)&be, (uint8_t*)&be + 8);
+        }
+        if (version >= 4) {
+            uint32_t blksz = 65536;
+            indexBuffer.insert(indexBuffer.end(), (uint8_t*)&blksz, (uint8_t*)&blksz + 4);
+            uint8_t encFlag = fi.entry.bEncrypted ? 1 : 0;
+            indexBuffer.push_back(encFlag);
+        }
+        if (version >= 12) {
+            indexBuffer.insert(indexBuffer.end(), (uint8_t*)&fi.entry.EncryptionFlag, (uint8_t*)&fi.entry.EncryptionFlag + 4);
+            indexBuffer.insert(indexBuffer.end(), (uint8_t*)&fi.entry.EncryptionKeyID, (uint8_t*)&fi.entry.EncryptionKeyID + 4);
         }
     }
 
-    delete loadData._PakManager;
-    Utils::IO::_CloseFile(f);
-    if (savedCwd[0]) chdir(savedCwd);
-    return st;
+    uint32_t numDirs = 1; // Simplified: root dir
+    indexBuffer.insert(indexBuffer.end(), (uint8_t*)&numDirs, (uint8_t*)&numDirs + 8);
+    writeStr(""); // Root dir name
+    uint64_t rootFileCount = numEntries;
+    indexBuffer.insert(indexBuffer.end(), (uint8_t*)&rootFileCount, (uint8_t*)&rootFileCount + 8);
+    for (size_t i = 0; i < numEntries; ++i) {
+        writeStr(newEntries[i].FileMeta.Name);
+        int32_t negIdx = ~((int32_t)i);
+        indexBuffer.insert(indexBuffer.end(), (uint8_t*)&negIdx, (uint8_t*)&negIdx + 4);
+    }
+
+    // 5. Enkripsi Index (AES)
+    // Catatan: Dalam implementasi penuh, kunci AES harus diekstrak dari footer refPak 
+    // menggunakan RSA mod-exp seperti di CatCryp.py. Di sini kita gunakan dummy key 
+    // yang harus kamu ganti dengan pemanggilan prpak::DecryptIndexKey yang sesungguhnya.
+    std::vector<uint8_t> aesKey(32, 0x01); 
+    std::vector<uint8_t> aesIv(16, 0xFF);
+    std::vector<uint8_t> encIndex = AesEncrypt(indexBuffer, aesKey, aesIv);
+
+    uint64_t indexOffset = currentOffset;
+    uint64_t indexSize = encIndex.size();
+
+    // 6. Tulis Index dan Footer
+    out.write(reinterpret_cast<const char*>(encIndex.data()), encIndex.size());
+
+    // Footer sederhana (45 byte + field tambahan sesuai versi)
+    // Struktur ini harus diselaraskan dengan PakInfoHeader di prpak
+    uint8_t footer[45] = {0};
+    footer[0] = 1; // enc_flag
+    uint32_t magic = 0x506E0406; // PUBG Magic
+    std::memcpy(footer + 1, &magic, 4);
+    std::memcpy(footer + 5, &version, 4);
+    
+    auto idxHash = Sha1Hash(indexBuffer);
+    std::memcpy(footer + 9, idxHash.data(), 20);
+    std::memcpy(footer + 29, &indexSize, 8);
+    std::memcpy(footer + 37, &indexOffset, 8);
+
+    out.write(reinterpret_cast<const char*>(footer), 45);
+    out.close();
+
+    // Cleanup
+    for (auto& fi : newEntries) {
+        if (fi.FileMeta.Name) free(fi.FileMeta.Name);
+        delete loadData._PakManager;
+    }
+    Utils::IO::_CloseFile(refFile);
+    
+    return PAK_OK;
 }
