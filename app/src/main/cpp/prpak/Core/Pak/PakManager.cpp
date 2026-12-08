@@ -447,7 +447,8 @@ void PakManager::GetBlockIndices(PakEntry* _entry, C_Array<int>* RetIds, bool bI
 }
 
 
-uint8_t* PakManager::GetTextSection(uint8_t* TextSectionStart, C_Array<uint8_t>* pIndexData)
+uint8_t* PakManager::GetTextSection(uint8_t* TextSectionStart, C_Array<uint8_t>* pIndexData,
+                                   size_t* outSize)
 {
 	static C_Array<uint8_t> TextSection;
 
@@ -467,27 +468,43 @@ uint8_t* PakManager::GetTextSection(uint8_t* TextSectionStart, C_Array<uint8_t>*
 		}
 
 		TextSection.reserve(EmbededTextSectionSize);
-		if (this->Read(TextSectionPakOffset, TextSection.data(), TextSection.capacity()) != EmbededTextSectionSize)
+		// reserve() gagal diam-diam kalau malloc gagal: data() NULL dan
+		// Read ke NULL segfault. Cek dulu.
+		if (!TextSection.data() ||
+			this->Read(TextSectionPakOffset, TextSection.data(), TextSection.capacity()) != EmbededTextSectionSize)
 		{
 			return NULL;//Read or Allocation Failed
 		}
 		TextSection.resize(EmbededTextSectionSize);
+		if (outSize) *outSize = (size_t)EmbededTextSectionSize;
 		return TextSection.data();
 	}
 
+	if (outSize) *outSize = pIndexData->size() - TextSectionPakStart;
 	return TextSectionStart;
 }
 
-int64_t PakManager::GetIndexEntries(C_Array<PakFileInfo>* PakEntries, PakIndexHeader* _IndexHeader)
+int64_t PakManager::GetIndexEntries(C_Array<PakFileInfo>* PakEntries, PakIndexHeader* _IndexHeader, size_t indexDataSize)
 {
-	PakEntries->reserve(_IndexHeader->NumEntries); PakEntries->resize(0);
+	PakEntries->reserve(_IndexHeader->NumEntries);
+	// reserve() gagal diam-diam kalau malloc gagal (NumEntries sampai
+	// 1 juta di HP RAM kecil): data() NULL dan data()[0] di bawah segfault.
+	// Sama seperti GetIndexData, verifikasi kapasitas dulu.
+	if (PakEntries->capacity() != _IndexHeader->NumEntries || !PakEntries->data())
+		return -1;
+	PakEntries->resize(0);
 
 	int64_t CurrentFileEntryEnd = 0;
 	InternalEncryptionFlags IEncFlag;
 	for (uint32_t EntryIndex = 0; EntryIndex < _IndexHeader->NumEntries; EntryIndex++)
 	{
 		auto _FileInfo = &PakEntries->data()[EntryIndex];
-		auto CurrEntrySize = _FileInfo->Parse(_IndexHeader->FileEntryList + CurrentFileEntryEnd, &_info->Header);
+		// Sisa byte index dari posisi entri ini: Parse tidak boleh baca
+		// melewatinya (file terpotong / layout versi baru).
+		size_t entryAvail = (indexDataSize == (size_t)-1) ? (size_t)-1
+			: (CurrentFileEntryEnd >= 0 && (uint64_t)CurrentFileEntryEnd < indexDataSize)
+			? indexDataSize - (size_t)CurrentFileEntryEnd : 0;
+		auto CurrEntrySize = _FileInfo->Parse(_IndexHeader->FileEntryList + CurrentFileEntryEnd, &_info->Header, entryAvail);
 		if (CurrEntrySize <= 0)
 		{
 			PRINT(PrintType_ERROR, "Pak Entry Parsing Failed, Status: %02d", CurrEntrySize);
@@ -550,7 +567,7 @@ int PakManager::InitCompressionDictionary(C_Array<PakFileInfo>* PakEntries, PakI
 	return 1;
 }
 
-int PakFileInfo::Parse(uint8_t* _EntryStart, PakInfoHeader* Header)
+int PakFileInfo::Parse(uint8_t* _EntryStart, PakInfoHeader* Header, size_t avail)
 {
 	//TODO: Cleanup MESS 
 	size_t EntryStartOffset = 0;
@@ -558,10 +575,14 @@ int PakFileInfo::Parse(uint8_t* _EntryStart, PakInfoHeader* Header)
 	if (Offsets::Game_ID != GameID::PUBGM_CN &&
 		Header->Version < (int)PakFile_Version::IndexTextSection)
 	{
-		int MetaSize = FileMeta.Parse(_EntryStart, Header);
+		int MetaSize = FileMeta.Parse(_EntryStart, Header, avail);
 		if (MetaSize < 1) return -0x800 + MetaSize;
 		EntryStartOffset += MetaSize;
 	}
+
+	// Header entri berukuran tetap: harus muat di sisa buffer sebelum
+	// dibaca (kalau tidak, ReadBuffer di bawah baca OOB).
+	if (EntryStartOffset + sizeof(PakEntry) > avail) return -2;
 
 	uint8_t* EntryStart = _EntryStart + EntryStartOffset;
 
@@ -577,6 +598,13 @@ int PakFileInfo::Parse(uint8_t* _EntryStart, PakInfoHeader* Header)
 
 	if (entry.CompressionMethod != (int)CompressionFlags::COMPRESS_None)
 	{
+		// size dari file korup bisa sangat besar: perkalian (int) bisa
+		// overflow dan baca berikutnya jalan OOB. Hitung 64-bit dan
+		// tolak kalau blok melewati sisa buffer.
+		int64_t blocksBytes = (int64_t)entry.CompressionBlocks.size * (int64_t)sizeof(PakCompressedBlock);
+		if (entry.CompressionBlocks.size < 0 || blocksBytes < 0 ||
+			(uint64_t)offset + sizeof(entry.CompressionBlocks.size) + (uint64_t)blocksBytes > avail)
+			return -2;
 		entry.CompressionBlocks.Data = entry.CompressionBlocks.size > 0 ? (PakCompressedBlock*)(EntryStart + offset + sizeof(entry.CompressionBlocks.size)) : NULL;
 		offset += sizeof(entry.CompressionBlocks.size) + (entry.CompressionBlocks.size * sizeof(PakCompressedBlock));
 	}
@@ -611,6 +639,9 @@ int PakFileInfo::Parse(uint8_t* _EntryStart, PakInfoHeader* Header)
 		entry.EncryptionKeyID = Utils::Memory::ReadBuffer<uint32_t>(EntryStart + offset); offset += sizeof(entry.EncryptionKeyID);
 	}
 
+	// Record entri tidak boleh melewati sisa buffer index.
+	if (EntryStartOffset + (size_t)offset > avail) return -2;
+
 	return EntryStartOffset + offset;
 }
 
@@ -619,8 +650,12 @@ const char RootMountPoint[] = "../../../";
 int PakIndexHeader::Parse(C_Array<uint8_t>* IndexData)
 {
 	int Offset = 0;
+	// IndexData bisa lebih pendek dari yang diklaim (file terpotong /
+	// format versi baru): baca di luar buffer = heap OOB. Validasi dulu.
+	if (!IndexData->data() || IndexData->size() < sizeof(uint32_t)) return -1;
 	MountPointLength = Utils::Memory::ReadBuffer<uint32_t>(IndexData->data() + Offset); Offset += sizeof(MountPointLength);
-	if (MountPointLength <= 0 || MountPointLength > 200) return -1;
+	if (MountPointLength <= 0 || MountPointLength > 200 ||
+		(uint64_t)MountPointLength + sizeof(uint32_t) + sizeof(uint32_t) > IndexData->size()) return -1;
 
 	bIsMiniPak = MountPointLength > sizeof(RootMountPoint);
 
@@ -631,9 +666,10 @@ int PakIndexHeader::Parse(C_Array<uint8_t>* IndexData)
 	return 1;
 }
 
-int FileData::Parse(uint8_t* DirEntryStart, PakInfoHeader* Header)
+int FileData::Parse(uint8_t* DirEntryStart, PakInfoHeader* Header, size_t avail)
 {
 	int Offset = 0;
+	if (avail < sizeof(NameLength)) return -3;/*Truncated Entry*/
 	NameLength = Utils::Memory::ReadBuffer<int32_t>(DirEntryStart + Offset); Offset += sizeof(NameLength);
 	Name = (char*)(DirEntryStart + Offset);//Maybe Allocate?
 	bNameUnicode = NameLength < 0;
@@ -645,6 +681,13 @@ int FileData::Parse(uint8_t* DirEntryStart, PakInfoHeader* Header)
 
 	if (NameLength > 0x100) return -3;/*Invalid Entry*/
 
+	// Nama + (bila ada) DataIndex harus muat di sisa buffer; kalau tidak,
+	// record terpotong — tolak, jangan baca melewati akhir buffer.
+	size_t nameBytes = bNameUnicode ? (size_t)NameLength * 2 : (size_t)NameLength;
+	bool needsIndex = Offsets::Game_ID == GameID::PUBGM_CN ||
+		Header->Version >= (int)PakFile_Version::IndexTextSection;
+	if ((size_t)Offset + nameBytes + (needsIndex ? sizeof(DataIndex) : 0) > avail) return -3;
+
 	Offset += bNameUnicode ? NameLength * 2 : NameLength;
 
 	if (bNameUnicode)
@@ -653,8 +696,7 @@ int FileData::Parse(uint8_t* DirEntryStart, PakInfoHeader* Header)
 	}
 
 	DataIndex = -1;
-	if (Offsets::Game_ID == GameID::PUBGM_CN ||
-		Header->Version >= (int)PakFile_Version::IndexTextSection)
+	if (needsIndex)
 	{
 		DataIndex = Utils::Memory::ReadBuffer<int32_t>(DirEntryStart + Offset);  Offset += sizeof(DataIndex);
 		if (DataIndex < 0)
@@ -663,23 +705,28 @@ int FileData::Parse(uint8_t* DirEntryStart, PakInfoHeader* Header)
 
 	return Offset;
 }
-int EntryDirInfo::Parse(uint8_t* FileNameEntry)
+int EntryDirInfo::Parse(uint8_t* FileNameEntry, size_t avail)
 {
 	int Offset = 0;
+	if (avail < sizeof(NameLength)) return -1/*Truncated Entry*/;
 	NameLength = Utils::Memory::ReadBuffer<int32_t>(FileNameEntry + Offset); Offset += sizeof(NameLength);
 
 	if (NameLength > 0x100) return -1/*Invalid Entry*/;
 
 	if (NameLength < 0)
 	{
+		// Dulu: jatuh terus dengan Name lama (stale) dan Offset tidak maju,
+		// FileCount dibaca dari posisi yang salah -> jalan parse ngawur
+		// sampai keluar buffer. Sekarang: tolak record-nya.
 		PRINT(PrintType_ERROR, "Negetive Dir NameLength: %04d, No Implementation", NameLength);
+		return -1;
+	}
 
-	}
-	else
-	{
-		Name = (char*)(FileNameEntry + Offset);
-		Offset += NameLength;
-	}
+	// Nama + FileCount harus muat di sisa buffer.
+	if ((size_t)Offset + (size_t)NameLength + sizeof(FileCount) > avail) return -1;
+
+	Name = (char*)(FileNameEntry + Offset);
+	Offset += NameLength;
 
 	FileCount = Utils::Memory::ReadBuffer<int64_t>(FileNameEntry + Offset); Offset += sizeof(FileCount);
 
