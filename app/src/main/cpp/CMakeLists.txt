@@ -1,4 +1,3 @@
-# Native build for Pak Unpacker.
 cmake_minimum_required(VERSION 3.22.1)
 project("pakunpacker")
 
@@ -13,9 +12,7 @@ set(ZSTD_DIR ${CMAKE_CURRENT_SOURCE_DIR}/zstd)
 set(OPENSSL_DIR ${CMAKE_CURRENT_SOURCE_DIR}/openssl/${ANDROID_ABI})
 
 if(NOT EXISTS ${OPENSSL_DIR}/lib/libcrypto.a)
-    message(FATAL_ERROR
-        "OpenSSL untuk ${ANDROID_ABI} belum dibangun: "
-        "jalankan scripts/build-openssl-android.sh")
+    message(FATAL_ERROR "OpenSSL untuk ${ANDROID_ABI} belum dibangun.")
 endif()
 
 include_directories(
@@ -34,7 +31,6 @@ include_directories(
     ${ZSTD_DIR}
     ${ZSTD_DIR}/common
     ${ZSTD_DIR}/decompress
-    ${ZSTD_DIR}/compress
     ${OPENSSL_DIR}/include
 )
 
@@ -64,19 +60,6 @@ add_library(pakunpacker SHARED
     zstd/decompress/zstd_ddict.c
     zstd/decompress/zstd_decompress.c
     zstd/decompress/zstd_decompress_block.c
-    zstd/compress/fse_compress.c
-    zstd/compress/hist.c
-    zstd/compress/huf_compress.c
-    zstd/compress/zstd_compress.c
-    zstd/compress/zstd_compress_literals.c
-    zstd/compress/zstd_compress_sequences.c
-    zstd/compress/zstd_compress_superblock.c
-    zstd/compress/zstd_double_fast.c
-    zstd/compress/zstd_fast.c
-    zstd/compress/zstd_lazy.c
-    zstd/compress/zstd_ldm.c
-    zstd/compress/zstd_opt.c
-    zstd/compress/zstdmt_compress.c
 )
 
 find_library(log-lib log)
