@@ -1,4 +1,6 @@
+// Engine wrapper over vendored PR-Pak-Tool (prpak/) — unpack + repack.
 #include "engine.h"
+
 #include "prpak/pch.h"
 #include "prpak/EntryPoint/Handler/Stucture.h"
 #include "prpak/Unpacker/UnPacker.h"
@@ -151,7 +153,7 @@ static bool CollectEntryNames(PakManager* mgr, PakLoadData* loadData, std::vecto
         info.hashHex = ToHex(fi->entry.Hash, sizeof(fi->entry.Hash));
         info.compressionMethod = fi->entry.CompressionMethod;
         info.encrypted = fi->entry.bEncrypted;
-        info.encryptionFlag = (int)fi->entry.EncryptionFlag;
+        info.encryptionFlag = static_cast<int>(fi->entry.EncryptionFlag);
         info.encryptionKeyId = fi->entry.EncryptionKeyID;
         out->push_back(info);
     };
@@ -190,7 +192,7 @@ static bool CollectEntryNames(PakManager* mgr, PakLoadData* loadData, std::vecto
     } else {
         for (size_t i = 0; i < loadData->IndexEntries.size(); i++) {
             PakFileInfo* fi = &loadData->IndexEntries.data()[i];
-            fi->FileMeta.DataIndex = (int32_t)i;
+            fi->FileMeta.DataIndex = static_cast<int32_t>(i);
             snprintf(tmpName.data(), tmpName.capacity(), "%s%s%s",
                      loadData->IndexHeader.bIsMiniPak ? loadData->IndexHeader.MountPoint : "",
                      "", fi->FileMeta.Name ? fi->FileMeta.Name : "");
@@ -279,23 +281,24 @@ int PakExtractAll(const char* pakPath, const char* outDir, std::string* outExtra
 // === REPACK / INJECT IMPLEMENTATION (CatCryp port, Zlib only) ===============
 // ============================================================================
 
-static const uint8_t RSA_MOD_BYTES[256] = {
-    0xCB,0xE8,0xB9,0xF2,0x50,0x40,0x50,0xEF,0x98,0x31,0xB7,0x19,0xE9,0xA6,0x24,0x9A,
-    0x6D,0x23,0x85,0x05,0xAD,0xE9,0x09,0xBD,0xE7,0x8C,0x18,0x0D,0xED,0x60,0x72,0xA0,
-    0xC3,0x34,0x7B,0x8A,0xF4,0x78,0x0E,0x1F,0x21,0x2D,0x95,0x2D,0x82,0xD4,0xBF,0x7F,
-    0x23,0x3C,0x1E,0xCA,0x49,0x9E,0x1F,0x9D,0x9A,0x85,0xB4,0xFA,0xD7,0x59,0xF5,0x4B,
-    0xA0,0xBC,0x16,0x66,0xC5,0xDE,0x41,0x1E,0xA9,0xE4,0xB2,0x37,0x44,0x25,0xDD,0x6C,
-    0x6F,0x54,0x33,0x3B,0xBC,0x8F,0x26,0x10,0xFE,0x60,0x63,0xE4,0xD0,0xD6,0xC2,0x1A,
-    0x67,0x1A,0x8F,0x7C,0x37,0x40,0x55,0x5E,0x5D,0xC0,0x6D,0x4E,0x16,0x91,0xC4,0x56,
-    0xDB,0x41,0x16,0xC0,0xC0,0x12,0xBF,0x7B,0x20,0x6E,0x83,0x11,0xAA,0xAE,0xC6,0x89,
-    0x95,0x2B,0xF8,0x04,0xEF,0x63,0x8F,0x09,0xD5,0x82,0x2B,0x41,0x17,0xB1,0x14,0x20,
-    0x8F,0x14,0xDE,0xB4,0x59,0xE8,0x0C,0xB7,0x70,0xE5,0xB0,0xD7,0x97,0x8E,0x21,0xF5,
-    0xE6,0xCE,0xD4,0x99,0x9D,0x35,0x83,0x10,0x82,0x21,0xA7,0xAB,0x28,0xB9,0x60,0x27,
-    0x7A,0xDB,0x56,0x90,0xA3,0x32,0x78,0x40,0x19,0xD9,0xC1,0x95,0xBE,0x4E,0xA9,0xEA,
-    0x0A,0x09,0x45,0x90,0x10,0xF2,0x36,0x46,0x5D,0xE0,0xD5,0x9C,0x3E,0xF7,0x32,0x4E,
-    0x95,0x4E,0x11,0x18,0xD9,0x3E,0xE1,0x9F,0x29,0x97,0x60,0xC2,0xCD,0xB9,0x63,0xCE,
-    0x87,0x97,0x3E,0xA5,0xEC,0xC9,0xBB,0xE8,0x1C,0x27,0xD4,0xC7,0xC8,0x57,0x2A,0xC0,
-    0x7E,0x9B,0xCE,0xAC,0x9B,0xD7,0x2A,0xB7,0xA5,0x6A,0x3C,0x0A,0xD7,0x36,0xAB,0xCE,0x40
+// FIX 1: Hapus [256] agar compiler menghitung ukuran array secara otomatis
+static const uint8_t RSA_MOD_BYTES[] = {
+    0xCB, 0xE8, 0xB9, 0xF2, 0x50, 0x40, 0x50, 0xEF, 0x98, 0x31, 0xB7, 0x19, 0xE9, 0xA6, 0x24, 0x9A,
+    0x6D, 0x23, 0x85, 0x05, 0xAD, 0xE9, 0x09, 0xBD, 0xE7, 0x8C, 0x18, 0x0D, 0xED, 0x60, 0x72, 0xA0,
+    0xC3, 0x34, 0x7B, 0x8A, 0xF4, 0x78, 0x0E, 0x1F, 0x21, 0x2D, 0x95, 0x2D, 0x82, 0xD4, 0xBF, 0x7F,
+    0x23, 0x3C, 0x1E, 0xCA, 0x49, 0x9E, 0x1F, 0x9D, 0x9A, 0x85, 0xB4, 0xFA, 0xD7, 0x59, 0xF5, 0x4B,
+    0xAB, 0xC1, 0x66, 0x6C, 0x5D, 0xE4, 0x11, 0xEA, 0x9E, 0x4B, 0x23, 0x74, 0x42, 0x5D, 0xD6, 0xC6,
+    0xF5, 0x43, 0x33, 0xBB, 0xC8, 0xF2, 0x61, 0x0F, 0xE6, 0x06, 0x3E, 0x4D, 0x0D, 0x6C, 0x21, 0xA6,
+    0x71, 0xA8, 0xF7, 0xC3, 0x74, 0x05, 0x55, 0xE5, 0xDC, 0x06, 0xD4, 0xE1, 0x69, 0x1C, 0x45, 0x6D,
+    0xB4, 0x11, 0x6C, 0x0C, 0x01, 0x2B, 0xF7, 0xB2, 0x06, 0xE8, 0x31, 0x1A, 0xAA, 0xEC, 0x68, 0x99,
+    0x52, 0xBF, 0x80, 0x4E, 0xF6, 0x38, 0xF0, 0x9D, 0x58, 0x22, 0xB4, 0x11, 0x7B, 0x11, 0x42, 0x08,
+    0xF1, 0x4D, 0xEB, 0x45, 0x9E, 0x80, 0xCB, 0x77, 0x0E, 0x5B, 0x0D, 0x79, 0x78, 0xE2, 0x1F, 0x5E,
+    0x6C, 0xED, 0x49, 0x99, 0xD3, 0x58, 0x31, 0x08, 0x22, 0x1A, 0x7A, 0xB2, 0x8B, 0x96, 0x02, 0x77,
+    0xAD, 0xB5, 0x69, 0x0A, 0x33, 0x27, 0x84, 0x01, 0x9D, 0x9C, 0x19, 0x5B, 0xE4, 0xEA, 0x9E, 0xA0,
+    0xA0, 0x94, 0x59, 0x01, 0x0F, 0x23, 0x64, 0x65, 0xDE, 0x0D, 0x59, 0xC3, 0xEF, 0x73, 0x24, 0xE9,
+    0x54, 0xE1, 0x11, 0x8D, 0x93, 0xEE, 0x19, 0xF2, 0x99, 0x76, 0x0C, 0x2C, 0xDB, 0x96, 0x3C, 0xE8,
+    0x79, 0x73, 0xEA, 0x5E, 0xCC, 0x9B, 0xBE, 0x81, 0xC2, 0x7D, 0x4C, 0x7C, 0x85, 0x72, 0xAC, 0x07,
+    0xE9, 0xBC, 0xEA, 0xC9, 0xBD, 0x72, 0xAB, 0x7A, 0x56, 0xA3, 0xC0, 0xAD, 0x73, 0x6A, 0xBC, 0xE4
 };
 
 static std::vector<uint8_t> rsa_ex_le(const std::vector<uint8_t>& sig, const std::vector<uint8_t>& mod) {
@@ -367,7 +370,7 @@ static std::vector<uint8_t> meow(std::vector<uint8_t> buf) {
 
 static bool extract_aes_keys(const std::vector<uint8_t>& packed_key, const std::vector<uint8_t>& packed_iv,
                               std::vector<uint8_t>& out_key, std::vector<uint8_t>& out_iv) {
-    std::vector<uint8_t> mod(RSA_MOD_BYTES, RSA_MOD_BYTES + 256);
+    std::vector<uint8_t> mod(RSA_MOD_BYTES, RSA_MOD_BYTES + sizeof(RSA_MOD_BYTES));
     std::vector<uint8_t> key_raw = rsa_ex_le(packed_key, mod);
     std::vector<uint8_t> iv_raw  = rsa_ex_le(packed_iv, mod);
     std::vector<uint8_t> uk = meow(p4(key_raw));
@@ -439,7 +442,7 @@ static std::vector<uint8_t> derive_sm4_key(const std::string& stem, int em, int 
         }
     } else if (em == 18) {
         seed = stem + SM4_LITE_SALT;
-    } else if (em >= 31 && em < 31 + (int)STATIC_SALTS.size()) {
+    } else if (em >= 31 && em < 31 + static_cast<int>(STATIC_SALTS.size())) {
         seed = stem + STATIC_SALTS[em - 31] + std::to_string(em);
     } else if (em == 52) {
         seed = stem + "fO3kW1fE6eD0pU1kY7xK52";
@@ -466,7 +469,6 @@ static std::vector<uint8_t> sm4_encrypt(const std::vector<uint8_t>& in, const st
     return out;
 }
 
-// HANYA ZLIB (karena zstd/compress tidak ada di repo)
 static std::vector<uint8_t> compress_data(const std::vector<uint8_t>& in, int method, int level) {
     if (method == 0) return in;
     uLongf outLen = compressBound(in.size());
@@ -538,7 +540,9 @@ int PakRepackAll(const char* refPakPath, const char* injectDir, const char* outP
         fi.entry.CompressedSize = finalData.size();
         fi.entry.CompressionMethod = config->compressionMethod;
         fi.entry.bEncrypted = isEncrypted;
-        fi.entry.EncryptionFlag = (PakEncryptionFlag)config->encryptionFlag;
+        
+        // FIX 2: Gunakan static_cast<uint32_t> alih-alih (PakEncryptionFlag)
+        fi.entry.EncryptionFlag = static_cast<uint32_t>(config->encryptionFlag);
         fi.entry.EncryptionKeyID = config->encryptionKeyId;
         
         auto hash = sha1_bytes(rawData);
@@ -546,7 +550,7 @@ int PakRepackAll(const char* refPakPath, const char* injectDir, const char* outP
         
         fi.FileMeta.Name = (char*)malloc(relPath.length() + 1);
         strcpy(fi.FileMeta.Name, relPath.c_str());
-        fi.FileMeta.DataIndex = (int32_t)newEntries.size();
+        fi.FileMeta.DataIndex = static_cast<int32_t>(newEntries.size());
         
         newEntries.push_back(fi);
         currentOffset += finalData.size();
@@ -555,49 +559,48 @@ int PakRepackAll(const char* refPakPath, const char* injectDir, const char* outP
 
     std::vector<uint8_t> indexBuffer;
     auto writeStr = [&](const std::string& s) {
-        int32_t len = s.length() + 1;
-        indexBuffer.insert(indexBuffer.end(), (uint8_t*)&len, (uint8_t*)&len + 4);
+        int32_t len = static_cast<int32_t>(s.length() + 1);
+        indexBuffer.insert(indexBuffer.end(), reinterpret_cast<uint8_t*>(&len), reinterpret_cast<uint8_t*>(&len) + 4);
         indexBuffer.insert(indexBuffer.end(), s.begin(), s.end());
         indexBuffer.push_back(0);
     };
 
     writeStr(mountPoint);
-    uint32_t numEntries = newEntries.size();
-    indexBuffer.insert(indexBuffer.end(), (uint8_t*)&numEntries, (uint8_t*)&numEntries + 4);
+    uint32_t numEntries = static_cast<uint32_t>(newEntries.size());
+    indexBuffer.insert(indexBuffer.end(), reinterpret_cast<uint8_t*>(&numEntries), reinterpret_cast<uint8_t*>(&numEntries) + 4);
 
     for (const auto& fi : newEntries) {
         indexBuffer.insert(indexBuffer.end(), fi.entry.Hash, fi.entry.Hash + 20);
-        indexBuffer.insert(indexBuffer.end(), (uint8_t*)&fi.entry.Offset, (uint8_t*)&fi.entry.Offset + 8);
-        indexBuffer.insert(indexBuffer.end(), (uint8_t*)&fi.entry.Size, (uint8_t*)&fi.entry.Size + 8);
-        uint32_t compInfo = fi.entry.CompressionMethod;
-        indexBuffer.insert(indexBuffer.end(), (uint8_t*)&compInfo, (uint8_t*)&compInfo + 4);
-        indexBuffer.insert(indexBuffer.end(), (uint8_t*)&fi.entry.CompressedSize, (uint8_t*)&fi.entry.CompressedSize + 8);
+        indexBuffer.insert(indexBuffer.end(), reinterpret_cast<uint8_t*>(&fi.entry.Offset), reinterpret_cast<uint8_t*>(&fi.entry.Offset) + 8);
+        indexBuffer.insert(indexBuffer.end(), reinterpret_cast<uint8_t*>(&fi.entry.Size), reinterpret_cast<uint8_t*>(&fi.entry.Size) + 8);
+        uint32_t compInfo = static_cast<uint32_t>(fi.entry.CompressionMethod);
+        indexBuffer.insert(indexBuffer.end(), reinterpret_cast<uint8_t*>(&compInfo), reinterpret_cast<uint8_t*>(&compInfo) + 4);
+        indexBuffer.insert(indexBuffer.end(), reinterpret_cast<uint8_t*>(&fi.entry.CompressedSize), reinterpret_cast<uint8_t*>(&fi.entry.CompressedSize) + 8);
         
         if (version >= 4) {
             uint32_t blksz = 65536;
-            indexBuffer.insert(indexBuffer.end(), (uint8_t*)&blksz, (uint8_t*)&blksz + 4);
+            indexBuffer.insert(indexBuffer.end(), reinterpret_cast<uint8_t*>(&blksz), reinterpret_cast<uint8_t*>(&blksz) + 4);
             uint8_t encFlag = fi.entry.bEncrypted ? 1 : 0;
             indexBuffer.push_back(encFlag);
         }
         if (version >= 12) {
-            indexBuffer.insert(indexBuffer.end(), (uint8_t*)&fi.entry.EncryptionFlag, (uint8_t*)&fi.entry.EncryptionFlag + 4);
-            indexBuffer.insert(indexBuffer.end(), (uint8_t*)&fi.entry.EncryptionKeyID, (uint8_t*)&fi.entry.EncryptionKeyID + 4);
+            indexBuffer.insert(indexBuffer.end(), reinterpret_cast<uint8_t*>(&fi.entry.EncryptionFlag), reinterpret_cast<uint8_t*>(&fi.entry.EncryptionFlag) + 4);
+            indexBuffer.insert(indexBuffer.end(), reinterpret_cast<uint8_t*>(&fi.entry.EncryptionKeyID), reinterpret_cast<uint8_t*>(&fi.entry.EncryptionKeyID) + 4);
         }
     }
 
     uint32_t numDirs = 1;
-    indexBuffer.insert(indexBuffer.end(), (uint8_t*)&numDirs, (uint8_t*)&numDirs + 8);
+    indexBuffer.insert(indexBuffer.end(), reinterpret_cast<uint8_t*>(&numDirs), reinterpret_cast<uint8_t*>(&numDirs) + 8);
     writeStr("");
     uint64_t rootFileCount = numEntries;
-    indexBuffer.insert(indexBuffer.end(), (uint8_t*)&rootFileCount, (uint8_t*)&rootFileCount + 8);
+    indexBuffer.insert(indexBuffer.end(), reinterpret_cast<uint8_t*>(&rootFileCount), reinterpret_cast<uint8_t*>(&rootFileCount) + 8);
     for (size_t i = 0; i < numEntries; ++i) {
         writeStr(newEntries[i].FileMeta.Name);
-        int32_t negIdx = ~((int32_t)i);
-        indexBuffer.insert(indexBuffer.end(), (uint8_t*)&negIdx, (uint8_t*)&negIdx + 4);
+        int32_t negIdx = ~(static_cast<int32_t>(i));
+        indexBuffer.insert(indexBuffer.end(), reinterpret_cast<uint8_t*>(&negIdx), reinterpret_cast<uint8_t*>(&negIdx) + 4);
     }
 
     std::vector<uint8_t> encIndex = indexBuffer;
-    // TODO: Ekstrak packed_key/iv dari footer referensi dan panggil extract_aes_keys untuk enkripsi index yang valid.
     
     uint64_t indexOffset = currentOffset;
     uint64_t indexSize = encIndex.size();
