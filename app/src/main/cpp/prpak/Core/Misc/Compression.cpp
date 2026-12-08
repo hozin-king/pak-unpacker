@@ -20,6 +20,10 @@ int Compression::UncompressMemory(CompressionFlags Flags,
 	size_t CompBlockSize, C_Array<uint8_t>* CompDictionary)
 {
 	UnCompressedMem->resize(0);
+	// reserve() pemanggil bisa gagal diam-diam: decompressor menulis ke
+	// NULL (zlib/ZSTD) = segfault. Tolak bersih.
+	if (!CompressedMem || !CompressedMem->data() || !UnCompressedMem || !UnCompressedMem->data())
+		return -1;
 	long long UncompressedLen = 0;
 	int Ret_Status = 1;
 	switch (Flags)
@@ -108,7 +112,10 @@ int Compression::UncompressMemory(CompressionFlags Flags,
 	}break;
 	}
 
-	if (Ret_Status < 0) PRINT(PrintType_INFO, "Compressed Memory Header: %llX", *(uint64_t*)CompressedMem->data());
+	// CompressedMem bisa kosong (size 0 / data NULL): deref di sini
+	// segfault tepat di jalur error.
+	if (Ret_Status < 0 && CompressedMem->data() && CompressedMem->size() >= sizeof(uint64_t))
+		PRINT(PrintType_INFO, "Compressed Memory Header: %llX", *(uint64_t*)CompressedMem->data());
 
 	if (Ret_Status == 1)
 		UnCompressedMem->resize(UncompressedLen);
