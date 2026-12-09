@@ -28,6 +28,26 @@ class NativeKeyScannerTest {
         assertEquals(payload.size.toLong(), result.bytesScanned)
     }
 
+    @Test fun inlineProofStopsAtAcceptedCandidateAndDoesNotRetainCandidates() {
+        val first = "11".repeat(32)
+        val target = "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff"
+        val payload = "first=$first\u0000target=$target\u0000${"x".repeat(10000)}".toByteArray()
+        val progress = ArrayList<NativeKeyScanner.Progress>()
+        var attempted = 0
+        val result = NativeKeyScanner.scanUntilVerified(
+            java.io.ByteArrayInputStream(payload),
+            "fixture",
+            NativeKeyScanner.ProgressListener { progress.add(it) },
+        ) { candidate ->
+            attempted++
+            candidate.key.joinToString("") { "%02x".format(it.toInt() and 255) } == target
+        }
+        assertNotNull(result)
+        assertEquals(target, result!!.key.joinToString("") { "%02x".format(it.toInt() and 255) })
+        assertEquals(2, attempted)
+        assertTrue(progress.isNotEmpty())
+    }
+
     @Test fun stopsAsSoonAsCallerAcceptsCandidate() {
         val payload = ("key=00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff\u0000" + "x".repeat(10000)).toByteArray()
         val result = NativeKeyScanner.scan(java.io.ByteArrayInputStream(payload), "test") { false }
