@@ -15,3 +15,5 @@ public:
 };
 
 std::vector<uint8_t> SM4_Encrypt(const uint8_t* key, const uint8_t* data, size_t len);
+// Raw block-mode entry point used by the repacker after it pads its input.
+void SM4_Encrypt(const uint8_t* data, size_t len, const uint8_t* key, uint8_t* out);
