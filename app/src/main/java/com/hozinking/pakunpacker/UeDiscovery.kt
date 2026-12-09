@@ -183,57 +183,64 @@ object UeDiscovery {
     }
 
     /**
-     * Mesin penemuan utama untuk satu pak (byte sudah dimuat):
-     * keluarga dideteksi dari isi; kunci dicari + dibuktikan.
-     * [sumberKandidat] = berkas-berkas game (konfigurasi, biner)
-     * yang digali untuk kandidat kunci standar.
+     * Mesin penemuan utama. Library files use bounded streaming and candidates are
+     * proved inline against the selected pak before the scan advances further.
      */
-    fun temukanKunci(pak: ByteArray, sumberKandidat: List<File>): Hasil {
+    fun temukanKunci(
+        pak: ByteArray,
+        sumberKandidat: List<File>,
+        kandidatPraPindai: List<NativeKeyScanner.Candidate> = emptyList(),
+    ): Hasil {
         val keluarga = UeSniff.deteksi(pak)
         return when (keluarga) {
             UeKeluargaPak.PUBGM -> try {
                 val hasil = UePubgmPak.buka(pak)
                 Hasil(keluarga, hasil.kunciIndeksHex?.let { hexKeBytes(it) },
-                    "di dalam pak itu sendiri (seksi info enkripsi, terbungkus RSA)",
-                    true, "Kunci indeks dipulihkan dari pak dan TERBUKTI (SHA-1 indeks cocok)", 0)
-            } catch (e: Exception) {
-                Hasil(keluarga, null, null, false, "Pemulihan kunci dari pak gagal: ${e.message}", 0)
-            }
+                    "di dalam pak itu sendiri (seksi info enkripsi, terbungkus RSA)", true,
+                    "Kunci indeks dipulihkan dari pak dan TERBUKTI (SHA-1 indeks cocok)", 0)
+            } catch (e: Exception) { Hasil(keluarga, null, null, false, "Pemulihan kunci dari pak gagal: ${e.message}", 0) }
             UeKeluargaPak.STANDAR -> {
-                val f = try { UeStdPak.bacaFooter(pak) } catch (e: Exception) {
+                val footer = try { UeStdPak.bacaFooter(pak) } catch (e: Exception) {
                     return Hasil(keluarga, null, null, false, "Footer standar tidak terbaca: ${e.message}", 0)
                 }
-                if (!f.indeksTerenkripsi) {
-                    Hasil(keluarga, null, null, true, "Indeks tidak terenkripsi — kunci tidak diperlukan", 0)
-                } else {
-                    val kandidat = LinkedHashMap<String, Kandidat>()
-                    for (berkas in sumberKandidat.take(64)) {
-                        if (ekstensiLibrary(berkas.name)) {
-                            for (candidate in NativeKeyScanner.scan(berkas).candidates) {
-                                if (candidate.cipher == NativeKeyScanner.Cipher.AES_256) {
-                                    kandidat.putIfAbsent(candidate.key.hexUe(), Kandidat(candidate.key, candidate.source))
+                if (!footer.indeksTerenkripsi) Hasil(keluarga, null, null, true, "Indeks tidak terenkripsi — kunci tidak diperlukan", 0)
+                else {
+                    var diuji = 0
+                    val seen = LinkedHashSet<String>()
+                    fun tryKey(key: ByteArray): Boolean {
+                        if (key.size != 32 || diuji >= NativeKeyScanner.MAX_PROOF_ATTEMPTS) return false
+                        val id = key.hexUe()
+                        if (!seen.add(id)) return false
+                        diuji++
+                        return UeStdPak.kunciTerbukti(pak, footer, key)
+                    }
+                    for (candidate in kandidatPraPindai) {
+                        if (candidate.cipher == NativeKeyScanner.Cipher.AES_256 && tryKey(candidate.key))
+                            return Hasil(keluarga, candidate.key.copyOf(), candidate.source, true, "Kunci ditemukan dan TERBUKTI (SHA-1 indeks cocok)", diuji)
+                    }
+                    for (file in sumberKandidat) {
+                        if (diuji >= NativeKeyScanner.MAX_PROOF_ATTEMPTS) break
+                        if (ekstensiLibrary(file.name)) {
+                            var proven: NativeKeyScanner.Candidate? = null
+                            file.inputStream().use { input ->
+                                proven = NativeKeyScanner.scanUntilVerified(input, file.name) { candidate ->
+                                    if (candidate.cipher != NativeKeyScanner.Cipher.AES_256 || diuji >= NativeKeyScanner.MAX_PROOF_ATTEMPTS) false
+                                    else tryKey(candidate.key)
                                 }
                             }
+                            proven?.let { return Hasil(keluarga, it.key, it.source, true, "Kunci ditemukan dan TERBUKTI (SHA-1 indeks cocok)", diuji) }
                         } else {
-                            for (k in kandidatDariBerkas(berkas)) kandidat.putIfAbsent(k.kunci.hexUe(), k)
-                        }
-                    }
-                    var diuji = 0
-                    for (k in kandidat.values.take(512)) {
-                        diuji++
-                        if (UeStdPak.kunciTerbukti(pak, f, k.kunci)) {
-                            return Hasil(keluarga, k.kunci, k.sumber, true,
-                                "Kunci ditemukan di berkas game dan TERBUKTI (SHA-1 indeks cocok)", diuji)
+                            for (candidate in kandidatDariBerkas(file)) {
+                                if (tryKey(candidate.kunci)) return Hasil(keluarga, candidate.kunci, candidate.sumber, true, "Kunci ditemukan dan TERBUKTI (SHA-1 indeks cocok)", diuji)
+                                if (diuji >= NativeKeyScanner.MAX_PROOF_ATTEMPTS) break
+                            }
                         }
                     }
                     Hasil(keluarga, null, null, false,
-                        "Tidak ditemukan: $diuji kandidat dari berkas game tidak ada yang terbukti. " +
-                            "Jalur manual tersedia (tempel kunci AES-256 hex/base64) — tetap dibuktikan sebelum dipakai.",
-                        diuji)
+                        "Tidak ditemukan: $diuji kandidat AES-256 dari sumber terpilih diuji dan tidak lolos SHA-1 index. Jalur manual tersedia dan tetap diverifikasi.", diuji)
                 }
             }
-            UeKeluargaPak.TIDAK_DIKENAL -> Hasil(keluarga, null, null, false,
-                "Isi berkas tidak dikenali sebagai pak Unreal", 0)
+            UeKeluargaPak.TIDAK_DIKENAL -> Hasil(keluarga, null, null, false, "Isi berkas tidak dikenali sebagai pak Unreal", 0)
         }
     }
 

@@ -55,6 +55,7 @@ class MainActivity : AppCompatActivity() {
     private var cachedPakUri: Uri? = null
     private var selectedLibraryFile: File? = null
     private var selectedLibraryName: String? = null
+    private var selectedLibraryCandidates: List<NativeKeyScanner.Candidate> = emptyList()
     private var pakFileSize: Long = -1
     private var pakMtime: Long = 0
     private var allEntries: List<PakEntry> = emptyList()
@@ -77,6 +78,7 @@ class MainActivity : AppCompatActivity() {
     private var currentQuery = ""
 
     private val logLines = ArrayList<String>()
+    private val engineLogLimit = 80
 
     private val prefs by lazy { getSharedPreferences("pak_keys", MODE_PRIVATE) }
 
@@ -107,38 +109,88 @@ class MainActivity : AppCompatActivity() {
 
     private val pickLibraryLauncher = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri == null) return@registerForActivityResult
+        try {
+            contentResolver.takePersistableUriPermission(uri, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        } catch (_: SecurityException) { /* streaming scan still works for this session */ }
         val (name, size) = SafHelper.queryNameAndSize(this, uri)
         val libraryName = name ?: uri.lastPathSegment ?: "library.so"
         if (!UeDiscovery.ekstensiLibrary(libraryName)) {
-            toast("Select a .so, .dll, or .dylib native library")
-            return@registerForActivityResult
-        }
-        if (size > NativeKeyScanner.MAX_LIBRARY_BYTES) {
-            toast("Library exceeds the 64 MiB scan limit")
+            toast("Pilih library .so, .dll, atau .dylib")
             return@registerForActivityResult
         }
         setWorking(true)
+        binding.tvResult.text = "Memindai $libraryName… file dibaca bertahap, tanpa dimuat penuh ke RAM."
         lifecycleScope.launch(Dispatchers.IO) {
-            val extension = libraryName.substringAfterLast('.', "so").lowercase()
-            val dest = File(cacheDir, "selected_key_library.$extension")
             try {
-                SafHelper.copyUriToFileBounded(this@MainActivity, uri, dest, NativeKeyScanner.MAX_LIBRARY_BYTES)
-                val scan = NativeKeyScanner.scan(dest)
+                val input = contentResolver.openInputStream(uri) ?: error("File tidak bisa dibaca")
+                val scan = NativeKeyScanner.scan(input, libraryName) { true }
                 withContext(Dispatchers.Main) {
-                    selectedLibraryFile?.takeIf { it != dest }?.delete()
-                    selectedLibraryFile = dest
+                    selectedLibraryFile?.delete()
+                    selectedLibraryFile = null
                     selectedLibraryName = libraryName
-                    val aes = scan.candidates.count { it.cipher == NativeKeyScanner.Cipher.AES_256 }
-                    val sm4 = scan.candidates.count { it.cipher == NativeKeyScanner.Cipher.SM4 }
-                    binding.tvResult.text = "$libraryName: $aes AES-256, $sm4 SM4 candidates found${if (scan.truncated) " (capped)" else ""}. AES is used only if pak index SHA-1 verifies; SM4 is informational only."
-                    appendLog("Library scan: $libraryName — AES=$aes, SM4=$sm4")
+                    selectedLibraryCandidates = scan.candidates
+                    val sizeLabel = if (size >= 0) formatSize(size) else formatSize(scan.bytesScanned)
+                    val retainedNote = if (scan.candidatesTruncated) " (maksimal ${NativeKeyScanner.MAX_RETAINED_CANDIDATES} per algoritma disiapkan untuk verifikasi)" else ""
+                    binding.tvResult.text = "Scan selesai: $libraryName · $sizeLabel · ${scan.candidatesEmitted} kandidat$retainedNote. AES disimpan hanya setelah SHA-1 index cocok."
+                    appendLog("Scan sekali selesai: $libraryName · ${formatSize(scan.bytesScanned)} · ${scan.candidatesEmitted} kandidat.")
                     setWorking(false)
                     if (pakFamily == UeKeluargaPak.STANDAR && (pakUri != null || cachedPakFile != null)) listEntries()
                 }
             } catch (t: Throwable) {
-                dest.delete()
                 withContext(Dispatchers.Main) {
-                    binding.tvResult.text = "Library scan failed: ${t.message}"
+                    binding.tvResult.text = "Pemindaian gagal: ${t.message ?: t.javaClass.simpleName}"
+                    appendLog("Scan gagal: ${t.message ?: t.javaClass.simpleName}")
+                    setWorking(false)
+                }
+            }
+        }
+    }
+
+    private fun promptRootLibraryPath() {
+        val input = EditText(this).apply {
+            hint = "/data/app/.../lib/arm64/libUE4.so"
+            inputType = InputType.TYPE_CLASS_TEXT
+            setSingleLine(true)
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Root scan · Magisk / KernelSU")
+            .setMessage("Masukkan path absolut satu file library game. Aplikasi meminta akses su untuk membaca file itu saja; tidak mengubah file atau partisi apa pun.")
+            .setView(input)
+            .setNegativeButton("Batal", null)
+            .setPositiveButton("Scan sekali") { _, _ ->
+                val path = input.text.toString().trim()
+                val lower = path.lowercase()
+                if (!path.startsWith("/") || !(lower.endsWith(".so") || lower.endsWith(".dll") || lower.endsWith(".dylib"))) {
+                    toast("Path harus absolut dan menunjuk file .so/.dll/.dylib")
+                } else scanRootLibrary(path)
+            }
+            .show()
+    }
+
+    private fun scanRootLibrary(path: String) {
+        setWorking(true)
+        binding.tvResult.text = "Meminta izin root lalu memindai file secara streaming…"
+        lifecycleScope.launch(Dispatchers.IO) {
+            try {
+                val quoted = "'" + path.replace("'", "'\\''") + "'"
+                val process = ProcessBuilder("su", "-c", "cat $quoted 2>/dev/null").start()
+                val scan = process.inputStream.use { NativeKeyScanner.scan(it, path.substringAfterLast('/')) { true } }
+                val exit = process.waitFor()
+                if (exit != 0) error("Root read gagal (exit $exit). Pastikan su diizinkan dan path benar.")
+                withContext(Dispatchers.Main) {
+                    selectedLibraryFile?.delete()
+                    selectedLibraryFile = null
+                    selectedLibraryName = path.substringAfterLast('/')
+                    selectedLibraryCandidates = scan.candidates
+                    binding.tvResult.text = "Root scan selesai · ${formatSize(scan.bytesScanned)} · ${scan.candidatesEmitted} kandidat. Hanya AES yang lolos SHA-1 pak akan dipakai/disimpan."
+                    appendLog("Root scan read-only selesai: ${formatSize(scan.bytesScanned)}, ${scan.candidatesEmitted} kandidat.")
+                    setWorking(false)
+                    if (pakFamily == UeKeluargaPak.STANDAR && (pakUri != null || cachedPakFile != null)) listEntries()
+                }
+            } catch (t: Throwable) {
+                withContext(Dispatchers.Main) {
+                    binding.tvResult.text = "Root scan gagal: ${t.message ?: t.javaClass.simpleName}"
+                    appendLog("Root scan gagal: ${t.message ?: t.javaClass.simpleName}")
                     setWorking(false)
                 }
             }
@@ -187,10 +239,8 @@ class MainActivity : AppCompatActivity() {
         binding = ActivityMainBinding.inflate(layoutInflater)
         setContentView(binding.root)
 
-        binding.tvEngineVersion.text = "Engine: ${safeEngineVersion()}"
-        NativeLib.loadError?.let { err ->
-            Toast.makeText(this, "Engine native gagal dimuat: ${err.message}", Toast.LENGTH_LONG).show()
-        }
+        binding.tvEngineVersion.text = if (NativeLib.isLoaded) "Engine native: siap" else "Engine native PUBGM: tidak tersedia"
+        if (!NativeLib.isLoaded) appendLog("Native engine gagal dimuat: ${NativeLib.loadError?.message}")
         // Engine native hanya dipakai keluarga PUBGM. Pak standar
         // dibaca modul Kotlin murni, jadi tombol Lihat Isi tidak
         // dikunci bila .so gagal dimuat — listEntries menolak
@@ -208,6 +258,7 @@ class MainActivity : AppCompatActivity() {
         binding.btnPickLibrary.setOnClickListener {
             if (!isWorking) pickLibraryLauncher.launch(arrayOf("*/*"))
         }
+        binding.btnRootScan.setOnClickListener { if (!isWorking) promptRootLibraryPath() }
         binding.btnPickObb.setOnClickListener {
             if (isWorking) return@setOnClickListener
             pickObbLauncher.launch(arrayOf("*/*"))
@@ -528,14 +579,16 @@ class MainActivity : AppCompatActivity() {
             return
         }
         val pakId = "${pakDisplayName ?: "pak"}|${pakFileSize}|${pakMtime}"
+        // A proven AES key is bound to this pak; the key remains private to app storage.
         val kunciSimpanan = prefs.getString(pakId, null)?.let { UeDiscovery.hexKeBytes(it) }
-        if (selectedLibraryFile != null) appendLog("Checking AES candidates from ${selectedLibraryName ?: selectedLibraryFile?.name}; candidates must pass index SHA-1 verification")
+        if (selectedLibraryFile != null) appendLog("Memeriksa key AES dari ${selectedLibraryName ?: selectedLibraryFile?.name}; hanya SHA-1 index yang cocok akan disimpan")
         val buka = UeDiscovery.bukaPakSimpananDulu(
             pak = bytes,
             kunciSimpanan = kunciSimpanan,
             sumberKandidat = listOfNotNull(selectedLibraryFile),
             hapusSimpanan = { prefs.edit().remove(pakId).apply() },
             simpanTerbukti = { kunci, _ -> prefs.edit().putString(pakId, kunci.hexUe()).apply() },
+            temukan = { UeDiscovery.temukanKunci(bytes, listOfNotNull(selectedLibraryFile), selectedLibraryCandidates) },
         )
         val hasil = buka.hasil
         if (hasil == null) {
@@ -1376,8 +1429,8 @@ class MainActivity : AppCompatActivity() {
 
     private fun appendLog(line: String) {
         if (line.isEmpty()) return
-        logLines.add(line)
-        if (logLines.size > 400) logLines.removeAt(0)
+        logLines.add(line.take(240))
+        if (logLines.size > engineLogLimit) logLines.removeAt(0)
         binding.tvLog.text = logLines.joinToString("\n")
         binding.scrollLog.post { binding.scrollLog.fullScroll(View.FOCUS_DOWN) }
     }
@@ -1386,6 +1439,7 @@ class MainActivity : AppCompatActivity() {
         isWorking = working
         binding.btnPickPak.isEnabled = !working
         binding.btnPickLibrary.isEnabled = !working
+        binding.btnRootScan.isEnabled = !working
         binding.btnPickObb.isEnabled = !working
         binding.btnList.isEnabled = !working && (pakUri != null || cachedPakFile != null)
         binding.btnExtract.isEnabled = !working && allEntries.isNotEmpty()

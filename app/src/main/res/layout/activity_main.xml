@@ -25,10 +25,12 @@
 
     <TextView
         android:id="@+id/tvEngineVersion"
-        android:layout_width="wrap_content"
+        android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_marginTop="2dp"
-        android:text="Engine: …"
+        android:maxLines="1"
+        android:ellipsize="end"
+        android:text="Engine native: memuat…"
         android:textColor="@color/istana_muted"
         android:textSize="12sp" />
 
@@ -65,6 +67,16 @@
             android:layout_marginTop="4dp"
             android:backgroundTint="@color/istana_teal"
             android:text="Select Native Library &amp; Scan Keys"
+            android:textColor="@android:color/white" />
+
+        <Button
+            android:id="@+id/btnRootScan"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:backgroundTint="@color/istana_muted"
+            android:text="Root: scan path library (Magisk / KernelSU)"
+            android:textSize="13sp"
             android:textColor="@android:color/white" />
     </LinearLayout>
 
@@ -208,7 +220,7 @@
     <ScrollView
         android:id="@+id/scrollLog"
         android:layout_width="match_parent"
-        android:layout_height="140dp"
+        android:layout_height="72dp"
         android:layout_marginTop="8dp"
         android:background="@drawable/card_istana"
         android:padding="8dp">

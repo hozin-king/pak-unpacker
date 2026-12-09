@@ -33,30 +33,11 @@ object SafHelper {
         return name to size
     }
 
-    /** Salin isi Uri ke file lokal (dipakai untuk memasukkan .pak ke cache). */
+    /** Stream a SAF file into app-private cache without an artificial size cap. */
     fun copyUriToFile(context: Context, uri: Uri, dest: File) {
-        context.contentResolver.openInputStream(uri)?.use { input ->
-            FileOutputStream(dest).use { output ->
-                input.copyTo(output)
-            }
-        } ?: error("Tidak bisa membaca file yang dipilih")
-    }
-
-    /** Copy a selected SAF file to private cache, enforcing a limit while streaming. */
-    fun copyUriToFileBounded(context: Context, uri: Uri, dest: File, maxBytes: Long) {
-        require(maxBytes > 0)
         try {
             context.contentResolver.openInputStream(uri)?.use { input ->
-                FileOutputStream(dest).use { output ->
-                    val buffer = ByteArray(16 * 1024); var total = 0L
-                    while (true) {
-                        val n = input.read(buffer)
-                        if (n < 0) break
-                        total += n
-                        require(total <= maxBytes) { "File exceeds scan size limit" }
-                        output.write(buffer, 0, n)
-                    }
-                }
+                FileOutputStream(dest).use { output -> input.copyTo(output, 64 * 1024) }
             } ?: error("Tidak bisa membaca file yang dipilih")
         } catch (t: Throwable) {
             dest.delete()
