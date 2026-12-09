@@ -20,8 +20,9 @@ object NativeKeyScanner {
     private val hex16 = Regex("(?i)(?<![0-9a-f])[0-9a-f]{32}(?![0-9a-f])")
     private val hex32 = Regex("(?i)(?<![0-9a-f])[0-9a-f]{64}(?![0-9a-f])")
     private val b64 = Regex("(?<![A-Za-z0-9+/=])(?:[A-Za-z0-9+/]{22}==|[A-Za-z0-9+/]{43}=)(?![A-Za-z0-9+/=])")
-    private val spaced16 = Regex("(?i)(?:0x)?[0-9a-f]{2}(?:[\\\\s,:;\\\\-]+(?:0x)?[0-9a-f]{2}){15}")
-    private val spaced32 = Regex("(?i)(?:0x)?[0-9a-f]{2}(?:[\\\\s,:;\\\\-]+(?:0x)?[0-9a-f]{2}){31}")
+    // Use a single escaped whitespace class in the Java regex pattern.
+    private val spaced16 = Regex("(?i)(?:0x)?[0-9a-f]{2}(?:[\\s,:;\\-]+(?:0x)?[0-9a-f]{2}){15}")
+    private val spaced32 = Regex("(?i)(?:0x)?[0-9a-f]{2}(?:[\\s,:;\\-]+(?:0x)?[0-9a-f]{2}){31}")
 
     fun scan(file: File, onCandidate: (Candidate) -> Boolean): Result { if (!file.isFile) return Result(); return file.inputStream().use { scan(it, file.name, onCandidate) } }
     fun scan(file: File): Result = scan(file) { true }
