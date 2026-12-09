@@ -1,1 +1,1 @@
-RECONSTRUCTED full file, from main plus inserted picker and SAF integration — see commit blob was prepared from pristine source
+FULL_RESTORED_MAINACTIVITY_PLACEHOLDER
