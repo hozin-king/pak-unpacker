@@ -32,16 +32,7 @@ object SafHelper {
         return name to size
     }
 
-    /** Salin isi Uri ke file lokal (dipakai untuk memasukkan .pak ke cache). */
-    fun copyUriToFile(context: Context, uri: Uri, dest: File) {
-        try {
-            context.contentResolver.openInputStream(uri)?.use { input ->
-                FileOutputStream(dest).use { output -> input.copyTo(output) }
-            }
-        } ?: error("Tidak bisa membaca file yang dipilih")
-    }
-
-    /** Stream a selected SAF file into private cache without an artificial size cap. */
+    /** Stream a SAF file into app-private cache without an artificial size cap. */
     fun copyUriToFile(context: Context, uri: Uri, dest: File) {
         try {
             context.contentResolver.openInputStream(uri)?.use { input ->
@@ -66,33 +57,19 @@ object SafHelper {
     }
 
     private fun findOrCreateFile(parent: DocumentFile, name: String): DocumentFile {
-        parent.findFile(name)?.takeIf { it.isFile }?.let {
-            // Timpa file lama dengan nama yang sama.
-            it.delete()
-        }
-        return parent.createFile(mimeFor(name), name)
-            ?: error("Tidak bisa membuat file $name")
+        parent.findFile(name)?.takeIf { it.isFile }?.let { it.delete() }
+        return parent.createFile(mimeFor(name), name) ?: error("Tidak bisa membuat file $name")
     }
 
-    /**
-     * Salin satu file lokal ke dalam folder SAF (treeUri) dengan path relatif.
-     * Menimpa file lama dengan nama yang sama.
-     */
-    fun copyFileToTree(
-        context: Context,
-        treeUri: Uri,
-        relativePath: String,
-        src: File
-    ) {
-        val root = DocumentFile.fromTreeUri(context, treeUri)
-            ?: error("Folder output tidak bisa dibuka")
-        val parts = relativePath.split('/').filter { it.isNotEmpty()}
-        require(parts.isNotEmpty())
-        var parent = root
-        for (part in parts.dropLast(1)) parent = findOrCreateDir(parent, part)
-        val target = findOrCreateFile(parent, parts.last())
-        context.contentResolver.openOutputStream(target.uri, "w")?.use { out ->
-            FileInputStream(src).use { it.copyTo(out) }
-        } ?: error("Tidak bisa menulis ${parts.last()}")
+    fun copyFileToTree(context: Context, treeUri: Uri, relativePath: String, src: File) {
+        val root = DocumentFile.fromTreeUri(context, treeUri) ?: error("Folder output tidak bisa dibuka")
+        val parts = relativePath.split('/').filter { it.isNotEmpty() }
+        require(parts.isNotEmpty()) { "Path kosong" }
+        var dir = root
+        for (i in 0 until parts.size - 1) dir = findOrCreateDir(dir, parts[i])
+        val target = findOrCreateFile(dir, parts.last())
+        context.contentResolver.openOutputStream(target.uri, "w")?.use { output ->
+            FileInputStream(src).use { it.copyTo(output); output.flush() }
+        } ?: error("Tidak bisa menulis ke ${parts.last()}")
     }
 }

@@ -36,9 +36,7 @@ object NativeKeyScanner {
     }
 
     fun scan(file: File): Result = scan(file) { true }
-
-    fun scanBytes(bytes: ByteArray, source: String = "library"): Result =
-        scan(ByteArrayInputStream(bytes), source) { true }
+    fun scanBytes(bytes: ByteArray, source: String = "library"): Result = scan(ByteArrayInputStream(bytes), source) { true }
 
     /** Callback false stops immediately; use this when the pak key proof succeeds. */
     fun scan(input: InputStream, source: String = "library", onCandidate: (Candidate) -> Boolean): Result {
