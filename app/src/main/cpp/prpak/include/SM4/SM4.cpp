@@ -133,6 +133,21 @@ std::vector<uint8_t> SM4::Decrypt(const uint8_t* key, const uint8_t* data, size_
     return out;
 }
 
+void SM4::Decrypt(const uint8_t* data, size_t len, uint8_t* out, const uint8_t* key) {
+    if (!key || !data || !out || len % BLOCK_SIZE != 0) return;
+
+    uint32_t rk[32];
+    sm4_set_key(key, rk);
+    uint32_t reverse_rk[32];
+    for (int i = 0; i < 32; ++i) reverse_rk[i] = rk[31 - i];
+
+    for (size_t offset = 0; offset < len; offset += BLOCK_SIZE) {
+        // sm4_block consumes the complete input block before writing, so in-place
+        // decryption is safe when data and out point to the same buffer.
+        sm4_block(data + offset, reverse_rk, out + offset);
+    }
+}
+
 std::vector<uint8_t> SM4_Encrypt(const uint8_t* key, const uint8_t* data, size_t len) {
     return SM4::Encrypt(key, data, len);
 }
