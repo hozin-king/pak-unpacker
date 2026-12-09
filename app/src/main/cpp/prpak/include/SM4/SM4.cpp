@@ -1,147 +1,138 @@
 #include "SM4.h"
-#include "Data.h"
-#include <string.h>  // For memset
+#include <cstring>
 
-#ifdef __cplusplus
-extern "C" {
-#endif
-#ifndef GET_ULONG_BE
-#define GET_ULONG_BE(n,b,i)                             \
-{                                                       \
-    (n) = ( (unsigned long) (b)[(i)    ] << 24 )        \
-        | ( (unsigned long) (b)[(i) + 1] << 16 )        \
-        | ( (unsigned long) (b)[(i) + 2] <<  8 )        \
-        | ( (unsigned long) (b)[(i) + 3]       );       \
-}
-#endif
+namespace {
 
-#ifndef SET_ULONG_BE
-#define SET_ULONG_BE(n,b,i)                             \
-{                                                       \
-    (b)[(i)    ] = (unsigned char) ( (n) >> 24 );       \
-    (b)[(i) + 1] = (unsigned char) ( (n) >> 16 );       \
-    (b)[(i) + 2] = (unsigned char) ( (n) >>  8 );       \
-    (b)[(i) + 3] = (unsigned char) ( (n)       );       \
-}
-#endif
+static const uint8_t SBOX[256] = {
+    0xD6,0x90,0xE9,0xFE,0xCC,0xE1,0x3D,0xB7,0x16,0xB6,0x14,0xC2,0x28,0xFB,0x2C,0x05,
+    0x2B,0x67,0x9A,0x76,0x2A,0xBE,0x04,0xC3,0xAA,0x44,0x13,0x26,0x49,0x86,0x06,0x99,
+    0x9C,0x42,0x50,0xF4,0x91,0xEF,0x98,0x7A,0x33,0x54,0x0B,0x43,0xED,0xCF,0xAC,0x62,
+    0xE4,0xB3,0x1C,0xA9,0xC9,0x08,0xE8,0x95,0x80,0xDF,0x94,0xFA,0x75,0x8F,0x3F,0xA6,
+    0x47,0x07,0xA7,0xFC,0xF3,0x73,0x17,0xBA,0x83,0x59,0x3C,0x19,0xE6,0x85,0x4F,0xA8,
+    0x68,0x6B,0x81,0xB2,0x71,0x64,0xDA,0x8B,0xF8,0xEB,0x0F,0x4B,0x70,0x56,0x9D,0x35,
+    0x1E,0x24,0x0E,0x5E,0x63,0x58,0xD1,0xA2,0x25,0x22,0x7C,0x3B,0x01,0x21,0x78,0x87,
+    0xD4,0x00,0x46,0x57,0x9F,0xD3,0x27,0x52,0x4C,0x36,0x02,0xE7,0xA0,0xC4,0xC8,0x9E,
+    0xEA,0xBF,0x8A,0xD2,0x40,0xC7,0x38,0xB5,0xA3,0xF7,0xF2,0xCE,0xF9,0x61,0x15,0xA1,
+    0xE0,0xAE,0x5D,0xA4,0x9B,0x34,0x1A,0x55,0xAD,0x93,0x32,0x30,0xF5,0x8C,0xB1,0xE3,
+    0x1D,0xF6,0xE2,0x2E,0x82,0x66,0xCA,0x60,0xC0,0x29,0x23,0xAB,0x0D,0x53,0x4E,0x6F,
+    0xD5,0xDB,0x37,0x45,0xDE,0xFD,0x8E,0x2F,0x03,0xFF,0x6A,0x72,0x6D,0x6C,0x5B,0x51,
+    0x8D,0x1B,0xAF,0x92,0xBB,0xDD,0xBC,0x7F,0x11,0xD9,0x5C,0x41,0x1F,0x10,0x5A,0xD8,
+    0x0A,0xC1,0x31,0x88,0xA5,0xCD,0x7B,0xBD,0x2D,0x74,0xD0,0x12,0xB8,0xE5,0xB4,0xB0,
+    0x89,0x69,0x97,0x4A,0x0C,0x96,0x77,0x7E,0x65,0xB9,0xF1,0x09,0xC5,0x6E,0xC6,0x84,
+    0x18,0xF0,0x7D,0xEC,0x3A,0xDC,0x4D,0x20,0x79,0xEE,0x5F,0x3E,0xD7,0xCB,0x39,0x48
+};
 
+static const uint32_t FK[4] = {0x00072FE9, 0x94245165, 0xB270667A, 0x18E36DCF};
 
-#define  SHL(x,n) (((x) & 0xFFFFFFFF) << n)
-#define ROTL(x,n) (SHL((x),n) | ((x) >> (32 - n)))
-
-#define SWAP(a,b) { unsigned long t = a; a = b; b = t; t = 0; }
-
-
-
-
-static unsigned char SM4Sbox(unsigned char inch)
-{
-	unsigned char* pTable = (unsigned char*)SboxTable;
-	unsigned char retVal = (unsigned char)(pTable[inch]);
-	return retVal;
+static uint32_t compute_ck(int i) {
+    uint32_t r = 0;
+    for (int j = 0; j < 4; j++) {
+        uint8_t v = (uint8_t)(((4 * i + j) * 7) & 0xFF);
+        r = (r << 8) | v;
+    }
+    return r;
 }
 
-static unsigned long SM4Lt(unsigned long ka)
-{
-	unsigned long bb = 0;
-	unsigned long c = 0;
-	unsigned char a[4];
-	unsigned char b[4];
-	SET_ULONG_BE(ka, a, 0)
-		b[0] = SM4Sbox(a[0]);
-	b[1] = SM4Sbox(a[1]);
-	b[2] = SM4Sbox(a[2]);
-	b[3] = SM4Sbox(a[3]);
-	GET_ULONG_BE(bb, b, 0)
-		c = bb ^ (ROTL(bb, 2)) ^ (ROTL(bb, 10)) ^ (ROTL(bb, 18)) ^ (ROTL(bb, 24));
-	return c;
+inline uint32_t rotl32(uint32_t x, int n) {
+    return (x << n) | (x >> (32 - n));
 }
 
-static unsigned long SM4F(unsigned long x0, unsigned long x1, unsigned long x2, unsigned long x3, unsigned long rk)
-{
-	return (x0 ^ SM4Lt(x1 ^ x2 ^ x3 ^ rk));
+inline uint32_t tau(uint32_t A) {
+    return ((uint32_t)SBOX[(A >> 24) & 0xFF] << 24) |
+           ((uint32_t)SBOX[(A >> 16) & 0xFF] << 16) |
+           ((uint32_t)SBOX[(A >>  8) & 0xFF] <<  8) |
+           ((uint32_t)SBOX[(A      ) & 0xFF]);
 }
 
-unsigned long CalciRK(unsigned long ka)
-{
-	unsigned long bb = 0;
-	unsigned long rk = 0;
-	unsigned char a[4];
-	unsigned char b[4];
-	SET_ULONG_BE(ka, a, 0)
-		b[0] = SM4Sbox(a[0]);
-	b[1] = SM4Sbox(a[1]);
-	b[2] = SM4Sbox(a[2]);
-	b[3] = SM4Sbox(a[3]);
-	GET_ULONG_BE(bb, b, 0)
-		rk = bb ^ (ROTL(bb, 13)) ^ (ROTL(bb, 23));
-	return rk;
+inline uint32_t L(uint32_t B) {
+    return B ^ rotl32(B, 2) ^ rotl32(B, 10) ^ rotl32(B, 18) ^ rotl32(B, 24);
 }
 
-static void Setkey(unsigned long* SK, unsigned char* key)
-{
-	unsigned long MK[4];
-	unsigned long k[36];
-	unsigned long i = 0;
-
-	GET_ULONG_BE(MK[0], key, 0);
-	GET_ULONG_BE(MK[1], key, 4);
-	GET_ULONG_BE(MK[2], key, 8);
-	GET_ULONG_BE(MK[3], key, 12);
-	k[0] = MK[0] ^ FK[0];
-	k[1] = MK[1] ^ FK[1];
-	k[2] = MK[2] ^ FK[2];
-	k[3] = MK[3] ^ FK[3];
-	for (; i < 32; i++)
-	{
-		k[i + 4] = k[i] ^ (CalciRK(k[i + 1] ^ k[i + 2] ^ k[i + 3] ^ CK[i]));
-		SK[i] = k[i + 4];
-	}
-
-
-	for (i = 0; i < SM4::Block_Size; i++)
-	{
-		SWAP(SK[i], SK[31 - i]);
-	}
+inline uint32_t L_prime(uint32_t B) {
+    return B ^ rotl32(B, 13) ^ rotl32(B, 23);
 }
 
-static void Process_Round(unsigned long* sk,
-	unsigned char* input,
-	unsigned char* output)
-{
-	unsigned long i = 0;
-	unsigned long ulbuf[36];
-	
-	memset(ulbuf, 0, sizeof(ulbuf));
-	GET_ULONG_BE(ulbuf[0], input, 0)
-		GET_ULONG_BE(ulbuf[1], input, 4)
-		GET_ULONG_BE(ulbuf[2], input, 8)
-		GET_ULONG_BE(ulbuf[3], input, 12)
-		while (i < 32)
-		{
-			ulbuf[i + 4] = SM4F(ulbuf[i], ulbuf[i + 1], ulbuf[i + 2], ulbuf[i + 3], sk[i]);
-			i++;
-		}
-	SET_ULONG_BE(ulbuf[35], output, 0);
-	SET_ULONG_BE(ulbuf[34], output, 4);
-	SET_ULONG_BE(ulbuf[33], output, 8);
-	SET_ULONG_BE(ulbuf[32], output, 12);
+inline uint32_t T(uint32_t A)       { return L(tau(A)); }
+inline uint32_t T_prime(uint32_t A) { return L_prime(tau(A)); }
+
+void sm4_set_key(const uint8_t key[16], uint32_t rk[32]) {
+    uint32_t K[4];
+    for (int i = 0; i < 4; i++) {
+        K[i] = ((uint32_t)key[4*i] << 24) | ((uint32_t)key[4*i+1] << 16) |
+               ((uint32_t)key[4*i+2] << 8)  | ((uint32_t)key[4*i+3]);
+        K[i] ^= FK[i];
+    }
+    for (int i = 0; i < 32; i++) {
+        uint32_t tmp = K[1] ^ K[2] ^ K[3] ^ compute_ck(i);
+        rk[i] = K[0] ^ T_prime(tmp);
+        K[0] = K[1]; K[1] = K[2]; K[2] = K[3]; K[3] = rk[i];
+    }
 }
 
-#ifdef __cplusplus
+void sm4_block(const uint8_t in[16], const uint32_t rk[32], uint8_t out[16]) {
+    uint32_t X[4];
+    for (int i = 0; i < 4; i++) {
+        X[i] = ((uint32_t)in[4*i] << 24) | ((uint32_t)in[4*i+1] << 16) |
+               ((uint32_t)in[4*i+2] << 8)  | ((uint32_t)in[4*i+3]);
+    }
+    for (int i = 0; i < 32; i++) {
+        uint32_t tmp = X[1] ^ X[2] ^ X[3] ^ rk[i];
+        uint32_t nxt = X[0] ^ T(tmp);
+        X[0] = X[1]; X[1] = X[2]; X[2] = X[3]; X[3] = nxt;
+    }
+    for (int i = 0; i < 4; i++) {
+        uint32_t v = X[3 - i];
+        out[4*i]   = (v >> 24) & 0xFF;
+        out[4*i+1] = (v >> 16) & 0xFF;
+        out[4*i+2] = (v >>  8) & 0xFF;
+        out[4*i+3] = (v      ) & 0xFF;
+    }
 }
-#endif
 
-void SM4::Decrypt(unsigned char* Content, unsigned int ContentLength, unsigned char* Output, unsigned char* _key)
-{
-	unsigned long sk[32];
-	memset(sk, 0, sizeof(sk));
-	if(_key) Setkey(sk, _key);
+} // anon
 
-	for (size_t Index = 0; Index < ContentLength; Index += SM4::Block_Size)
-	{
-		Process_Round(sk, Content + Index, Output + Index);
-	}
+std::vector<uint8_t> SM4::Encrypt(const uint8_t* key, const uint8_t* data, size_t len) {
+    if (!key || !data) return {};
+
+    uint32_t rk[32];
+    sm4_set_key(key, rk);
+
+    size_t pad_len = ((len / 16) + 1) * 16;
+    std::vector<uint8_t> padded(pad_len, 0);
+    std::memcpy(padded.data(), data, len);
+    uint8_t pv = (uint8_t)(pad_len - len);
+    std::memset(padded.data() + len, pv, pv);
+
+    std::vector<uint8_t> out(pad_len);
+    for (size_t i = 0; i < pad_len; i += 16) {
+        sm4_block(padded.data() + i, rk, out.data() + i);
+    }
+    return out;
 }
 
+std::vector<uint8_t> SM4::Decrypt(const uint8_t* key, const uint8_t* data, size_t len) {
+    if (!key || !data || len % 16 != 0) return {};
 
+    uint32_t rk[32];
+    sm4_set_key(key, rk);
+
+    uint32_t rk_rev[32];
+    for (int i = 0; i < 32; i++) rk_rev[i] = rk[31 - i];
+
+    std::vector<uint8_t> out(len);
+    for (size_t i = 0; i < len; i += 16) {
+        sm4_block(data + i, rk_rev, out.data() + i);
+    }
+
+    uint8_t pv = out.back();
+    if (pv > 16 || pv == 0) return {};
+    for (size_t i = 0; i < pv; i++) {
+        if (out[out.size() - 1 - i] != pv) return {};
+    }
+    out.resize(out.size() - pv);
+    return out;
+}
+
+std::vector<uint8_t> SM4_Encrypt(const uint8_t* key, const uint8_t* data, size_t len) {
+    return SM4::Encrypt(key, data, len);
+}
