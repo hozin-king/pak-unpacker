@@ -11,31 +11,37 @@ object NativeKeyScanner {
     private const val MAX_RUN_CHARS = 4096
     private const val DEDUPE_WINDOW = 4096
     const val MAX_RETAINED_CANDIDATES = 4096
-    const val MAX_PROOF_ATTEMPTS = 512
     enum class Cipher { SM4, AES_256 }
     data class Candidate(val key: ByteArray, val cipher: Cipher, val source: String)
     data class Result(val candidates: List<Candidate> = emptyList(), val candidatesEmitted: Long = 0, val bytesScanned: Long = 0, val stoppedEarly: Boolean = false, val candidatesRetained: Int = candidates.size, val candidatesTruncated: Boolean = false)
+    data class Progress(val bytesScanned: Long, val candidatesEmitted: Long, val candidate: Candidate? = null)
+    fun interface ProgressListener { fun onProgress(progress: Progress) }
+
     private val hex16 = Regex("(?i)(?<![0-9a-f])[0-9a-f]{32}(?![0-9a-f])")
     private val hex32 = Regex("(?i)(?<![0-9a-f])[0-9a-f]{64}(?![0-9a-f])")
     private val b64 = Regex("(?<![A-Za-z0-9+/=])(?:[A-Za-z0-9+/]{22}==|[A-Za-z0-9+/]{43}=)(?![A-Za-z0-9+/=])")
-    private val spaced16 = Regex("(?i)(?:0x)?[0-9a-f]{2}(?:[\\s,:;\\-]+(?:0x)?[0-9a-f]{2}){15}")
-    private val spaced32 = Regex("(?i)(?:0x)?[0-9a-f]{2}(?:[\\s,:;\\-]+(?:0x)?[0-9a-f]{2}){31}")
+    private val spaced16 = Regex("(?i)(?:0x)?[0-9a-f]{2}(?:[\\\\s,:;\\\\-]+(?:0x)?[0-9a-f]{2}){15}")
+    private val spaced32 = Regex("(?i)(?:0x)?[0-9a-f]{2}(?:[\\\\s,:;\\\\-]+(?:0x)?[0-9a-f]{2}){31}")
 
     fun scan(file: File, onCandidate: (Candidate) -> Boolean): Result { if (!file.isFile) return Result(); return file.inputStream().use { scan(it, file.name, onCandidate) } }
     fun scan(file: File): Result = scan(file) { true }
     fun scanBytes(bytes: ByteArray, source: String = "library"): Result = scan(ByteArrayInputStream(bytes), source) { true }
 
-    fun scanUntilVerified(input: InputStream, source: String = "library", verify: (Candidate) -> Boolean): Candidate? {
+    fun scanUntilVerified(input: InputStream, source: String = "library", onProgress: ProgressListener? = null, verify: (Candidate) -> Boolean): Candidate? {
         var accepted: Candidate? = null
-        scan(input, source) { candidate ->
+        scan(input, source, onProgress, retainCandidates = false) { candidate ->
             if (candidate.cipher == Cipher.AES_256 && verify(candidate)) { accepted = candidate.copy(key = candidate.key.copyOf()); false } else true
         }
         return accepted
     }
 
-    fun scan(input: InputStream, source: String = "library", onCandidate: (Candidate) -> Boolean): Result {
+    fun scan(input: InputStream, source: String = "library", onCandidate: (Candidate) -> Boolean): Result =
+        scan(input, source, onProgress = null, retainCandidates = true, onCandidate = onCandidate)
+
+    fun scan(input: InputStream, source: String, onProgress: ProgressListener?, retainCandidates: Boolean = true, onCandidate: (Candidate) -> Boolean): Result {
         val seen = LinkedHashSet<String>(); val retained = ArrayList<Candidate>()
         var emitted = 0L; var aesRetained = 0; var sm4Retained = 0; var truncated = false; var stopped = false
+        var absolute = 0L
         fun parse(text: String, encoding: String) {
             if (text.length < 22 || stopped) return
             fun hex(value: String) = ByteArray(value.length / 2) { i -> value.substring(i * 2, i * 2 + 2).toInt(16).toByte() }
@@ -46,9 +52,12 @@ object NativeKeyScanner {
                 if (seen.size >= DEDUPE_WINDOW) seen.remove(seen.first())
                 seen.add(id); emitted++
                 val candidate = Candidate(key.copyOf(), if (key.size == 16) Cipher.SM4 else Cipher.AES_256, "$source ($encoding/$label)")
-                if (candidate.cipher == Cipher.AES_256) { if (aesRetained < MAX_RETAINED_CANDIDATES) { retained.add(candidate); aesRetained++ } else truncated = true }
-                else { if (sm4Retained < MAX_RETAINED_CANDIDATES) { retained.add(candidate); sm4Retained++ } else truncated = true }
+                if (retainCandidates) {
+                    if (candidate.cipher == Cipher.AES_256) { if (aesRetained < MAX_RETAINED_CANDIDATES) { retained.add(candidate); aesRetained++ } else truncated = true }
+                    else { if (sm4Retained < MAX_RETAINED_CANDIDATES) { retained.add(candidate); sm4Retained++ } else truncated = true }
+                }
                 stopped = !onCandidate(candidate)
+                onProgress?.onProgress(Progress(absolute, emitted, candidate))
             }
             fun clean(value: String) = value.replace(Regex("(?i)0x|[^0-9a-f]"), "")
             for (m in hex16.findAll(text)) add(hex(m.value), "hex-128")
@@ -63,7 +72,7 @@ object NativeKeyScanner {
             fun flush() { if (value.isNotEmpty()) parse(value.toString(), encoding); value.setLength(0) }
         }
         val ascii = Run("ASCII"); val wide0 = Run("UTF-16LE"); val wide1 = Run("UTF-16LE")
-        var low0: Int? = null; var low1: Int? = null; var absolute = 0L; val buffer = ByteArray(BUFFER_BYTES)
+        var low0: Int? = null; var low1: Int? = null; val buffer = ByteArray(BUFFER_BYTES)
         input.use { stream ->
             var stopNow = false
             while (!stopped && !stopNow) {
@@ -75,6 +84,7 @@ object NativeKeyScanner {
                     else { low1 = b; low0?.let { low -> wide0.feed(if (b == 0 && low in 0x20..0x7e) low.toChar() else null) }; low0 = null }
                     absolute++; if (stopped) { stopNow = true; break }
                 }
+                onProgress?.onProgress(Progress(absolute, emitted))
             }
             ascii.flush(); wide0.flush(); wide1.flush()
         }
