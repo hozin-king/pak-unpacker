@@ -518,7 +518,9 @@ int PakRepackAll(const char* refPakPath, const char* injectDir, const char* outP
         std::streamsize fileSize = inFile.tellg();
         inFile.seekg(0, std::ios::beg);
         std::vector<uint8_t> rawData(fileSize);
-        inFile.read(reinterpret_cast<const char*>(rawData.data()), fileSize);
+        
+        // FIX: Menghapus 'const' agar sesuai dengan signature std::istream::read()
+        inFile.read(reinterpret_cast<char*>(rawData.data()), fileSize);
 
         std::vector<uint8_t> compData = compress_data(rawData, config->compressionMethod, config->compressionLevel);
         std::vector<uint8_t> finalData = compData;
