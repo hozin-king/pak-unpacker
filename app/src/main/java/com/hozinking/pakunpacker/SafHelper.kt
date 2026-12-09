@@ -13,8 +13,7 @@ import java.io.FileOutputStream
  * Aplikasi ini TIDAK meminta izin penyimpanan apa pun:
  * tidak ada READ/WRITE_EXTERNAL_STORAGE, tidak ada MANAGE_EXTERNAL_STORAGE.
  * File .pak dipilih lewat ACTION_OPEN_DOCUMENT, folder output lewat
- * ACTION_OPEN_DOCUMENT_TREE, dan engine native hanya bekerja di dalam
- * cacheDir aplikasi (file .pak disalin masuk, hasil extract disalin keluar).
+ * ACTION_OPEN_DOCUMENT_TREE, dan engine native hanya bekerja di cacheDir.
  */
 object SafHelper {
 
@@ -35,28 +34,18 @@ object SafHelper {
 
     /** Salin isi Uri ke file lokal (dipakai untuk memasukkan .pak ke cache). */
     fun copyUriToFile(context: Context, uri: Uri, dest: File) {
-        context.contentResolver.openInputStream(uri)?.use { input ->
-            FileOutputStream(dest).use { output ->
-                input.copyTo(output)
+        try {
+            context.contentResolver.openInputStream(uri)?.use { input ->
+                FileOutputStream(dest).use { output -> input.copyTo(output) }
             }
         } ?: error("Tidak bisa membaca file yang dipilih")
     }
 
-    /** Copy a selected SAF file to private cache, enforcing a limit while streaming. */
-    fun copyUriToFileBounded(context: Context, uri: Uri, dest: File, maxBytes: Long) {
-        require(maxBytes > 0)
+    /** Stream a selected SAF file into private cache without an artificial size cap. */
+    fun copyUriToFile(context: Context, uri: Uri, dest: File) {
         try {
             context.contentResolver.openInputStream(uri)?.use { input ->
-                FileOutputStream(dest).use { output ->
-                    val buffer = ByteArray(16 * 1024); var total = 0L
-                    while (true) {
-                        val n = input.read(buffer)
-                        if (n < 0) break
-                        total += n
-                        require(total <= maxBytes) { "File exceeds scan size limit" }
-                        output.write(buffer, 0, n)
-                    }
-                }
+                FileOutputStream(dest).use { output -> input.copyTo(output, 64 * 1024) }
             } ?: error("Tidak bisa membaca file yang dipilih")
         } catch (t: Throwable) {
             dest.delete()
@@ -97,18 +86,13 @@ object SafHelper {
     ) {
         val root = DocumentFile.fromTreeUri(context, treeUri)
             ?: error("Folder output tidak bisa dibuka")
-        val parts = relativePath.split('/').filter { it.isNotEmpty() }
-        require(parts.isNotEmpty()) { "Path kosong" }
-        var dir = root
-        for (i in 0 until parts.size - 1) {
-            dir = findOrCreateDir(dir, parts[i])
-        }
-        val target = findOrCreateFile(dir, parts.last())
-        context.contentResolver.openOutputStream(target.uri, "w")?.use { output ->
-            FileInputStream(src).use { input ->
-                input.copyTo(output)
-                output.flush()
-            }
-        } ?: error("Tidak bisa menulis ke ${parts.last()}")
+        val parts = relativePath.split('/').filter { it.isNotEmpty()}
+        require(parts.isNotEmpty())
+        var parent = root
+        for (part in parts.dropLast(1)) parent = findOrCreateDir(parent, part)
+        val target = findOrCreateFile(parent, parts.last())
+        context.contentResolver.openOutputStream(target.uri, "w")?.use { out ->
+            FileInputStream(src).use { it.copyTo(out) }
+        } ?: error("Tidak bisa menulis ${parts.last()}")
     }
 }
