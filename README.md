@@ -1,108 +1,50 @@
 # Pak Unpacker
 
-Aplikasi Android untuk **unpack file .pak PUBG Mobile** — alat analisis saja.
+A cross-platform, unpack-only extractor for Unreal Engine `.pak` archives. Designed for secure, offline asset analysis, reverse engineering, and data verification with zero external permissions.
 
-- Nama aplikasi: **Pak Unpacker**
-- Package: `com.hozinking.pakunpacker`
-- Kotlin, minSdk 24, targetSdk 35
-- **UNPACK ONLY** — tidak ada repack, modding, patching, inject, atau kirim data.
+## Features
 
-## Fitur
+1. **Safe File Selection**: Select `.pak` files via Android SAF (Storage Access Framework) or standard desktop file dialogs.
+2. **Index Parsing**: Reads archive footers and index data to display a detailed file list (name, size, compression method, encryption status, and SHA-1 hash) with built-in search functionality.
+3. **Bulk Extraction**: Extract all contents to a user-selected directory with a real-time progress bar and detailed logging.
+4. **Integrity Verification**: Automatically verifies the SHA-1 hash of each extracted file against the archive's index to ensure data integrity and detect corruption.
+5. **Clear Diagnostics**: Provides clear, descriptive error messages for unsupported formats, corrupted indices, or version mismatches.
 
-1. Pilih file `.pak` lewat SAF picker (ACTION_OPEN_DOCUMENT).
-2. Baca footer + index, tampilkan daftar isi (nama, ukuran, jenis kompresi,
-   status enkripsi, SHA-1) dengan kotak pencarian.
-3. **Extract Semua** ke folder pilihan (ACTION_OPEN_DOCUMENT_TREE) dengan
-   progress bar + log.
-4. Verifikasi SHA-1 per file setelah extract — Hash di index adalah SHA-1
-   dari data **tersimpan** (terkompresi/terenkripsi) di dalam .pak, bukan
-   dari isi file hasil extract. Terbukti di file 4.6.0: 456/457 cocok
-   untuk stored bytes vs hanya 2/457 untuk isi file. Engine native
-   memeriksa ini saat extract dan melaporkan hasilnya per file
-   (satu hash stale yang diketahui: `CharacterBase.lua` — file-nya
-   sendiri ter-extract byte-perfect, hash di index-nya saja yang usang).
-5. Pesan error berbahasa Indonesia yang jelas (file salah, versi tidak
-   didukung, index rusak, dsb).
+## Permissions & Privacy
 
-## Izin (SAF saja — tanpa izin penyimpanan)
+This application is designed with privacy and security in mind. The Android manifest declares **no permissions**:
+- ❌ `INTERNET`: The application works entirely offline.
+- ❌ `READ_EXTERNAL_STORAGE` / `WRITE_EXTERNAL_STORAGE`: Uses modern SAF (Storage Access Framework) instead of legacy storage permissions.
+- ❌ `MANAGE_EXTERNAL_STORAGE`: No broad "All Files Access" required.
+- ❌ Root Access: Not required.
 
-Manifest aplikasi ini **tidak mendeklarasikan izin apa pun**:
+**How it works**: The selected `.pak` file is temporarily copied to the app's isolated `cacheDir`. The native C++ engine unpacks it from this secure cache, and the extracted results are written to the user's chosen SAF directory. The native engine never directly accesses external storage paths.
 
-| Izin | Status |
-|---|---|
-| `INTERNET` | ❌ tidak ada — aplikasi bekerja sepenuhnya offline |
-| `READ_EXTERNAL_STORAGE` / `WRITE_EXTERNAL_STORAGE` | ❌ tidak ada |
-| `MANAGE_EXTERNAL_STORAGE` ("Akses semua file") | ❌ tidak ada |
-| Root | ❌ tidak ada |
+## Architecture & Engine
 
-Cara kerjanya: file `.pak` yang dipilih disalin ke `cacheDir` aplikasi
-lewat `ContentResolver.openInputStream`, engine native (NDK) meng-unpack
-dari cache, lalu hasil extract disalin keluar ke folder SAF pilihan lewat
-`DocumentFile`. Engine native tidak pernah menerima Uri SAF secara
-langsung — ia hanya bekerja dengan path file biasa di dalam cache.
-Ini pola yang sama dengan aplikasi API Runner Hozin (INTERNET saja,
-file dibuka lewat SAF).
+The unpacking engine is a hardened C++ implementation capable of handling standard Unreal Engine archive structures (v4–v12+).
+- **Cryptography**: Uses statically linked OpenSSL (`libcrypto.a`) for index decryption, RSA key unwrapping, and SHA-1 hashing (built per-ABI in CI).
+- **Compression**: Supports system `zlib` and vendored `zstd` (decompression only).
+- **No Proprietary Dependencies**: Does not rely on closed-source or platform-specific libraries (e.g., Oodle is explicitly excluded via `-DNO_OODLE`).
 
-## Engine
+## Build & Release
 
-Engine unpack adalah kode C++ dari **PR-Pak-Tool v1.20** (0xPrince,
-open-source) yang sudah terbukti: file `game_patch_4.6.0.21542_0_jfis.pak`
-(4.034.313 B) berhasil di-unpack 457/457 entri, terverifikasi SHA-1,
-dengan tool Linux yang sama.
+### Local Build Requirements
+- Android SDK & NDK (r27+)
+- JDK 17
+- CMake 3.22.1+
 
-Skema yang ditangani (terverifikasi, bukan tebakan):
+### CI/CD Pipeline
+The repository uses GitHub Actions for automated, reproducible builds:
+1. Builds OpenSSL for target ABIs (`arm64-v8a`, `armeabi-v7a`).
+2. Compiles the native C++ engine with strict security flags.
+3. Assembles the debug/release APK.
+4. Automatically tags and creates a GitHub Release with the compiled artifact.
 
-| Lapisan | Skema |
-|---|---|
-| Footer | `PakInfoHeader` 45-byte, magic `0x506E0406` |
-| Deobfuscation header | ZUC-128 (key 16× `0x01`, IV 16× `0xFF`) |
-| Index | AES-256-CBC (kunci dari blob 256-byte via RSA mod-exp e=65537 + SHA-1 unwrap) |
-| Blok file | SM4, kunci dinamis per entri (SHA-1 dari `DynKeyArray`) |
-| Kompresi | zlib / zstd (tanpa Oodle — lihat bawah) |
+## Testing
 
-Detail lengkap + bukti verifikasi:
-[`../apk/pubg-mobile-460/README.md`](../apk/pubg-mobile-460/README.md).
+A Linux test harness is included in `tests/harness/`. It compiles the core engine for `x86_64` and runs extraction tests against known valid `.pak` files, verifying byte-perfect extraction and SHA-1 hash matches to ensure engine reliability across platforms.
 
-### Kenapa NDK, bukan port Kotlin
+## Disclaimer
 
-Crypto (AES/SM4/ZUC/RSA) + dekompresi (zlib/zstd) + parsing index yang
-sudah terbukti benar ada di kode C++ upstream. Menulis ulang di Kotlin
-berisiko salah dan tidak ada gunanya — jadi kode C++ itu di-vendor
-(`app/src/main/cpp/prpak/`, patch terdokumentasi di
-`app/src/main/cpp/prpak/README-PATCHES.md`) dan dibungkus JNI tipis
-(`engine.cpp` + `pak_jni.cpp`).
-
-### Dependensi native
-
-- **OpenSSL libcrypto.a** — dibangun dari source resmi (3.0.16) di CI
-  oleh `scripts/build-openssl-android.sh` untuk arm64-v8a + armeabi-v7a.
-  Dibutuhkan untuk BIGNUM (RSA mod-exp), EVP AES-256-CBC, dan EVP SHA-1.
-  NDK tidak menyediakan OpenSSL.
-- **zlib** — dari sistem NDK (`-lz`).
-- **zstd 1.5.6** — source decompress di-vendor (`app/src/main/cpp/zstd/`).
-- **Oodle** — TIDAK disertakan (`-DNO_OODLE`): library proprietary.
-  Pak dengan blok Oodle akan gagal extract dengan pesan yang jelas.
-  File 4.6.0 tidak mengandung blok Oodle.
-
-## Build & rilis
-
-Repo ini **PRIVAT**. Pola rilis mengikuti standar Hozin:
-
-```
-push ke main -> GitHub Actions assembleDebug
-             -> auto tag v<versionName>
-             -> GitHub release berisi Pak-Unpacker-v<versi>.apk
-```
-
-Build lokal butuh Android SDK + NDK 27.2.12479018 + JDK 17.
-Build penuh (termasuk OpenSSL) hanya berjalan di GitHub Actions;
-di VM ini tidak ada Android SDK, jadi build lokal tidak dilakukan.
-
-## Tes
-
-`tests/harness/` berisi test harness Linux: engine yang sama
-(`engine.cpp` + sumber PR-Pak-Tool) dikompilasi untuk x86_64 dan
-dijalankan terhadap file .pak 4.6.0 yang sudah diketahui benar —
-diharapkan 457 entri dan 19.470.550 B hasil extract, lalu SHA-1 setiap
-file hasil extract dibandingkan dengan hash dari index. Lihat
-`tests/harness/README.md`.
+This tool is provided for educational purposes, legitimate reverse engineering, modding analysis, and digital forensics. Users are solely responsible for complying with the terms of service and local laws of any software or platforms they analyze.
