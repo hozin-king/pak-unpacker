@@ -12,29 +12,19 @@ object NativeKeyScanner {
     private const val DEDUPE_WINDOW = 4096
     const val MAX_RETAINED_CANDIDATES = 4096
     const val MAX_PROOF_ATTEMPTS = 512
-
     enum class Cipher { SM4, AES_256 }
     data class Candidate(val key: ByteArray, val cipher: Cipher, val source: String)
-    data class Result(
-        val candidates: List<Candidate> = emptyList(),
-        val candidatesEmitted: Long = 0,
-        val bytesScanned: Long = 0,
-        val stoppedEarly: Boolean = false,
-        val candidatesRetained: Int = candidates.size,
-        val candidatesTruncated: Boolean = false,
-    )
+    data class Result(val candidates: List<Candidate> = emptyList(), val candidatesEmitted: Long = 0, val bytesScanned: Long = 0, val stoppedEarly: Boolean = false, val candidatesRetained: Int = candidates.size, val candidatesTruncated: Boolean = false)
     private val hex16 = Regex("(?i)(?<![0-9a-f])[0-9a-f]{32}(?![0-9a-f])")
     private val hex32 = Regex("(?i)(?<![0-9a-f])[0-9a-f]{64}(?![0-9a-f])")
     private val b64 = Regex("(?<![A-Za-z0-9+/=])(?:[A-Za-z0-9+/]{22}==|[A-Za-z0-9+/]{43}=)(?![A-Za-z0-9+/=])")
-    private val spaced16 = Regex("(?i)(?:0x)?[0-9a-f]{2}(?:[ ,:;-](?:0x)?[0-9a-f]{2}){15}")
-    private val spaced32 = Regex("(?i)(?:0x)?[0-9a-f]{2}(?:[ ,:;-](?:0x)?[0-9a-f]{2}){31}")
+    private val spaced16 = Regex("(?i)(?:0x)?[0-9a-f]{2}(?:[\\s,:;\\-]+(?:0x)?[0-9a-f]{2}){15}")
+    private val spaced32 = Regex("(?i)(?:0x)?[0-9a-f]{2}(?:[\\s,:;\\-]+(?:0x)?[0-9a-f]{2}){31}")
 
-    fun scan(file: File, onCandidate: (Candidate) -> Boolean): Result {
-        if (!file.isFile) return Result()
-        return file.inputStream().use { scan(it, file.name, onCandidate) }
-    }
+    fun scan(file: File, onCandidate: (Candidate) -> Boolean): Result { if (!file.isFile) return Result(); return file.inputStream().use { scan(it, file.name, onCandidate) } }
     fun scan(file: File): Result = scan(file) { true }
     fun scanBytes(bytes: ByteArray, source: String = "library"): Result = scan(ByteArrayInputStream(bytes), source) { true }
+
     fun scanUntilVerified(input: InputStream, source: String = "library", verify: (Candidate) -> Boolean): Candidate? {
         var accepted: Candidate? = null
         scan(input, source) { candidate ->
@@ -42,6 +32,7 @@ object NativeKeyScanner {
         }
         return accepted
     }
+
     fun scan(input: InputStream, source: String = "library", onCandidate: (Candidate) -> Boolean): Result {
         val seen = LinkedHashSet<String>(); val retained = ArrayList<Candidate>()
         var emitted = 0L; var aesRetained = 0; var sm4Retained = 0; var truncated = false; var stopped = false
