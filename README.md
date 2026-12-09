@@ -48,3 +48,8 @@ A Linux test harness is included in `tests/harness/`. It compiles the core engin
 ## Disclaimer
 
 This tool is provided for educational purposes, legitimate reverse engineering, modding analysis, and digital forensics. Users are solely responsible for complying with the terms of service and local laws of any software or platforms they analyze.
+
+
+## Native library key discovery (Android)
+
+The Android app can scan a SAF-selected `.so`, `.dll`, or `.dylib` (maximum 64 MiB) for textual AES-256 and SM4 candidates in ASCII and UTF-16LE strings. AES candidates are only used after the selected standard pak index passes SHA-1 verification against its footer. SM4 candidates are informational only; no verified SM4 validation/use path is available. Scanning is read-only and the selected library remains in app-private cache.

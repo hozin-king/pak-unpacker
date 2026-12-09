@@ -42,6 +42,28 @@ object SafHelper {
         } ?: error("Tidak bisa membaca file yang dipilih")
     }
 
+    /** Copy a selected SAF file to private cache, enforcing a limit while streaming. */
+    fun copyUriToFileBounded(context: Context, uri: Uri, dest: File, maxBytes: Long) {
+        require(maxBytes > 0)
+        try {
+            context.contentResolver.openInputStream(uri)?.use { input ->
+                FileOutputStream(dest).use { output ->
+                    val buffer = ByteArray(16 * 1024); var total = 0L
+                    while (true) {
+                        val n = input.read(buffer)
+                        if (n < 0) break
+                        total += n
+                        require(total <= maxBytes) { "File exceeds scan size limit" }
+                        output.write(buffer, 0, n)
+                    }
+                }
+            } ?: error("Tidak bisa membaca file yang dipilih")
+        } catch (t: Throwable) {
+            dest.delete()
+            throw t
+        }
+    }
+
     private fun mimeFor(fileName: String): String = when (fileName.substringAfterLast('.', "").lowercase()) {
         "txt", "ini", "lua", "json", "xml" -> "text/plain"
         "png", "jpg", "jpeg" -> "image/*"

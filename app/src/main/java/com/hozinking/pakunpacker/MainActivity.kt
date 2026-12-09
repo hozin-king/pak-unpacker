@@ -53,6 +53,8 @@ class MainActivity : AppCompatActivity() {
     private var pakDisplayName: String? = null
     private var cachedPakFile: File? = null
     private var cachedPakUri: Uri? = null
+    private var selectedLibraryFile: File? = null
+    private var selectedLibraryName: String? = null
     private var pakFileSize: Long = -1
     private var pakMtime: Long = 0
     private var allEntries: List<PakEntry> = emptyList()
@@ -101,6 +103,46 @@ class MainActivity : AppCompatActivity() {
         binding.btnList.isEnabled = true
         binding.btnExtract.isEnabled = false
         appendLog("Dipilih: $pakDisplayName")
+    }
+
+    private val pickLibraryLauncher = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri == null) return@registerForActivityResult
+        val (name, size) = SafHelper.queryNameAndSize(this, uri)
+        val libraryName = name ?: uri.lastPathSegment ?: "library.so"
+        if (!UeDiscovery.ekstensiLibrary(libraryName)) {
+            toast("Select a .so, .dll, or .dylib native library")
+            return@registerForActivityResult
+        }
+        if (size > NativeKeyScanner.MAX_LIBRARY_BYTES) {
+            toast("Library exceeds the 64 MiB scan limit")
+            return@registerForActivityResult
+        }
+        setWorking(true)
+        lifecycleScope.launch(Dispatchers.IO) {
+            val extension = libraryName.substringAfterLast('.', "so").lowercase()
+            val dest = File(cacheDir, "selected_key_library.$extension")
+            try {
+                SafHelper.copyUriToFileBounded(this@MainActivity, uri, dest, NativeKeyScanner.MAX_LIBRARY_BYTES)
+                val scan = NativeKeyScanner.scan(dest)
+                withContext(Dispatchers.Main) {
+                    selectedLibraryFile?.takeIf { it != dest }?.delete()
+                    selectedLibraryFile = dest
+                    selectedLibraryName = libraryName
+                    val aes = scan.candidates.count { it.cipher == NativeKeyScanner.Cipher.AES_256 }
+                    val sm4 = scan.candidates.count { it.cipher == NativeKeyScanner.Cipher.SM4 }
+                    binding.tvResult.text = "$libraryName: $aes AES-256, $sm4 SM4 candidates found${if (scan.truncated) " (capped)" else ""}. AES is used only if pak index SHA-1 verifies; SM4 is informational only."
+                    appendLog("Library scan: $libraryName — AES=$aes, SM4=$sm4")
+                    setWorking(false)
+                    if (pakFamily == UeKeluargaPak.STANDAR && (pakUri != null || cachedPakFile != null)) listEntries()
+                }
+            } catch (t: Throwable) {
+                dest.delete()
+                withContext(Dispatchers.Main) {
+                    binding.tvResult.text = "Library scan failed: ${t.message}"
+                    setWorking(false)
+                }
+            }
+        }
     }
 
     private val pickObbLauncher = registerForActivityResult(
@@ -162,6 +204,9 @@ class MainActivity : AppCompatActivity() {
         binding.btnPickPak.setOnClickListener {
             if (isWorking) return@setOnClickListener
             pickPakLauncher.launch(arrayOf("*/*"))
+        }
+        binding.btnPickLibrary.setOnClickListener {
+            if (!isWorking) pickLibraryLauncher.launch(arrayOf("*/*"))
         }
         binding.btnPickObb.setOnClickListener {
             if (isWorking) return@setOnClickListener
@@ -484,10 +529,11 @@ class MainActivity : AppCompatActivity() {
         }
         val pakId = "${pakDisplayName ?: "pak"}|${pakFileSize}|${pakMtime}"
         val kunciSimpanan = prefs.getString(pakId, null)?.let { UeDiscovery.hexKeBytes(it) }
+        if (selectedLibraryFile != null) appendLog("Checking AES candidates from ${selectedLibraryName ?: selectedLibraryFile?.name}; candidates must pass index SHA-1 verification")
         val buka = UeDiscovery.bukaPakSimpananDulu(
             pak = bytes,
             kunciSimpanan = kunciSimpanan,
-            sumberKandidat = emptyList(),
+            sumberKandidat = listOfNotNull(selectedLibraryFile),
             hapusSimpanan = { prefs.edit().remove(pakId).apply() },
             simpanTerbukti = { kunci, _ -> prefs.edit().putString(pakId, kunci.hexUe()).apply() },
         )
@@ -1339,6 +1385,7 @@ class MainActivity : AppCompatActivity() {
     private fun setWorking(working: Boolean) {
         isWorking = working
         binding.btnPickPak.isEnabled = !working
+        binding.btnPickLibrary.isEnabled = !working
         binding.btnPickObb.isEnabled = !working
         binding.btnList.isEnabled = !working && (pakUri != null || cachedPakFile != null)
         binding.btnExtract.isEnabled = !working && allEntries.isNotEmpty()

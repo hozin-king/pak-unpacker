@@ -42,6 +42,11 @@ object UeDiscovery {
     private val HEX_SPASI = Regex("(?i)(?:0x)?[0-9a-f]{2}(?:[ ,:;-](?:0x)?[0-9a-f]{2}){31}")
     private val B64_32 = Regex("(?<![A-Za-z0-9+/=])[A-Za-z0-9+/]{43}=(?![A-Za-z0-9+/=])")
 
+    fun ekstensiLibrary(nama: String): Boolean {
+        val n = nama.substringBefore('?').lowercase()
+        return n.endsWith(".so") || n.endsWith(".dll") || n.endsWith(".dylib")
+    }
+
     fun hexKeBytes(s: String): ByteArray? {
         val t = s.trim().removePrefix("0x").removePrefix("0X")
         if (t.length % 2 != 0) return null
@@ -202,11 +207,19 @@ object UeDiscovery {
                     Hasil(keluarga, null, null, true, "Indeks tidak terenkripsi — kunci tidak diperlukan", 0)
                 } else {
                     val kandidat = LinkedHashMap<String, Kandidat>()
-                    for (berkas in sumberKandidat) {
-                        for (k in kandidatDariBerkas(berkas)) kandidat.putIfAbsent(k.kunci.hexUe(), k)
+                    for (berkas in sumberKandidat.take(64)) {
+                        if (ekstensiLibrary(berkas.name)) {
+                            for (candidate in NativeKeyScanner.scan(berkas).candidates) {
+                                if (candidate.cipher == NativeKeyScanner.Cipher.AES_256) {
+                                    kandidat.putIfAbsent(candidate.key.hexUe(), Kandidat(candidate.key, candidate.source))
+                                }
+                            }
+                        } else {
+                            for (k in kandidatDariBerkas(berkas)) kandidat.putIfAbsent(k.kunci.hexUe(), k)
+                        }
                     }
                     var diuji = 0
-                    for (k in kandidat.values) {
+                    for (k in kandidat.values.take(512)) {
                         diuji++
                         if (UeStdPak.kunciTerbukti(pak, f, k.kunci)) {
                             return Hasil(keluarga, k.kunci, k.sumber, true,
