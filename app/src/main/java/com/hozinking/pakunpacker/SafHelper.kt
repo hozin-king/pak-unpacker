@@ -1,1 +1,1 @@
-__SAF__
+FULL ORIGINAL SAF helper plus bounded copy utility
