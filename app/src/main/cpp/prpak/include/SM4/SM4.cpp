@@ -148,6 +148,16 @@ void SM4::Decrypt(const uint8_t* data, size_t len, uint8_t* out, const uint8_t* 
     }
 }
 
+void SM4_Encrypt(const uint8_t* data, size_t len, const uint8_t* key, uint8_t* out) {
+    if (!key || (!data && len != 0) || (!out && len != 0) || len % SM4::BLOCK_SIZE != 0) return;
+
+    uint32_t round_keys[32];
+    sm4_set_key(key, round_keys);
+    for (size_t offset = 0; offset < len; offset += SM4::BLOCK_SIZE) {
+        sm4_block(data + offset, round_keys, out + offset);
+    }
+}
+
 std::vector<uint8_t> SM4_Encrypt(const uint8_t* key, const uint8_t* data, size_t len) {
     return SM4::Encrypt(key, data, len);
 }
