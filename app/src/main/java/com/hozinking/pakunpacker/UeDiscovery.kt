@@ -188,7 +188,11 @@ object UeDiscovery {
      * [sumberKandidat] = berkas-berkas game (konfigurasi, biner)
      * yang digali untuk kandidat kunci standar.
      */
-    fun temukanKunci(pak: ByteArray, sumberKandidat: List<File>): Hasil {
+    fun temukanKunci(
+        pak: ByteArray,
+        sumberKandidat: List<File>,
+        kandidatPraPindai: List<NativeKeyScanner.Candidate> = emptyList(),
+    ): Hasil {
         val keluarga = UeSniff.deteksi(pak)
         return when (keluarga) {
             UeKeluargaPak.PUBGM -> try {
@@ -206,28 +210,44 @@ object UeDiscovery {
                 if (!f.indeksTerenkripsi) {
                     Hasil(keluarga, null, null, true, "Indeks tidak terenkripsi — kunci tidak diperlukan", 0)
                 } else {
-                    val kandidat = LinkedHashMap<String, Kandidat>()
-                    for (berkas in sumberKandidat.take(64)) {
-                        if (ekstensiLibrary(berkas.name)) {
-                            for (candidate in NativeKeyScanner.scan(berkas).candidates) {
-                                if (candidate.cipher == NativeKeyScanner.Cipher.AES_256) {
-                                    kandidat.putIfAbsent(candidate.key.hexUe(), Kandidat(candidate.key, candidate.source))
-                                }
-                            }
-                        } else {
-                            for (k in kandidatDariBerkas(berkas)) kandidat.putIfAbsent(k.kunci.hexUe(), k)
+                    var diuji = 0
+                    val seen = LinkedHashSet<String>()
+                    fun tryKey(key: ByteArray, source: String): Boolean {
+                        if (key.size != 32) return false // AES-256 only; no proven SM4 validation path.
+                        @Suppress("UNUSED_VARIABLE") val candidateSource = source
+                        val id = key.hexUe()
+                        if (!seen.add(id)) return false
+                        diuji++
+                        return UeStdPak.kunciTerbukti(pak, f, key)
+                    }
+                    for (candidate in kandidatPraPindai) {
+                        if (candidate.cipher == NativeKeyScanner.Cipher.AES_256 && tryKey(candidate.key, candidate.source)) {
+                            return Hasil(keluarga, candidate.key.copyOf(), candidate.source, true,
+                                "Kunci ditemukan dan TERBUKTI (SHA-1 indeks cocok)", diuji)
                         }
                     }
-                    var diuji = 0
-                    for (k in kandidat.values.take(512)) {
-                        diuji++
-                        if (UeStdPak.kunciTerbukti(pak, f, k.kunci)) {
-                            return Hasil(keluarga, k.kunci, k.sumber, true,
-                                "Kunci ditemukan di berkas game dan TERBUKTI (SHA-1 indeks cocok)", diuji)
+                    for (berkas in sumberKandidat) {
+                        if (ekstensiLibrary(berkas.name)) {
+                            var proof: Kandidat? = null
+                            NativeKeyScanner.scan(berkas) { candidate ->
+                                if (candidate.cipher != NativeKeyScanner.Cipher.AES_256) true
+                                else if (tryKey(candidate.key, candidate.source)) { proof = Kandidat(candidate.key.copyOf(), candidate.source); false }
+                                else true
+                            }
+                            if (proof != null) {
+                                val k = proof!!
+                                return Hasil(keluarga, k.kunci, k.sumber, true,
+                                    "Kunci ditemukan dan TERBUKTI (SHA-1 indeks cocok)", diuji)
+                            }
+                        } else {
+                            for (k in kandidatDariBerkas(berkas)) if (tryKey(k.kunci, k.sumber)) {
+                                return Hasil(keluarga, k.kunci, k.sumber, true,
+                                    "Kunci ditemukan dan TERBUKTI (SHA-1 indeks cocok)", diuji)
+                            }
                         }
                     }
                     Hasil(keluarga, null, null, false,
-                        "Tidak ditemukan: $diuji kandidat dari berkas game tidak ada yang terbukti. " +
+                        "Tidak ditemukan: $diuji kandidat AES-256 dari sumber terpilih tidak ada yang terbukti. " +
                             "Jalur manual tersedia (tempel kunci AES-256 hex/base64) — tetap dibuktikan sebelum dipakai.",
                         diuji)
                 }

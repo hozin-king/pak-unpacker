@@ -84,6 +84,68 @@ static std::string JStringToStd(JNIEnv* env, jstring s) {
 }
 
 extern "C" JNIEXPORT jstring JNICALL
+Java_com_hozinking_pakunpacker_NativeLib_engineVersion(JNIEnv* env, jclass) {
+    return env->NewStringUTF("PR-Pak-Tool 1.20");
+}
+
+extern "C" JNIEXPORT jstring JNICALL
+Java_com_hozinking_pakunpacker_NativeLib_listEntries(JNIEnv* env, jclass, jstring pakPath) {
+    const std::string path = JStringToStd(env, pakPath);
+    PakHeaderInfo header;
+    std::vector<PakEntryInfo> entries;
+    std::string error;
+    const int status = PakListEntries(path.c_str(), &header, &entries, &error);
+    if (status != PAK_OK) {
+        return NewJsonString(env, "{\"ok\":false,\"code\":" + std::to_string(status) +
+            ",\"error\":\"" + JsonEscape(PakErrorString(status)) +
+            "\",\"detail\":\"" + JsonEscape(error) + "\"}");
+    }
+    std::string json = "{\"ok\":true,\"version\":" + std::to_string(header.version) +
+        ",\"mountPoint\":\"" + JsonEscape(header.mountPoint) + "\",\"numEntries\":" +
+        std::to_string(header.numEntries) + ",\"fileSize\":" + std::to_string(header.fileSize) +
+        ",\"gameId\":\"" + JsonEscape(header.gameId) + "\",\"entries\":[";
+    for (size_t i = 0; i < entries.size(); ++i) {
+        const auto& e = entries[i];
+        if (i) json += ',';
+        json += "{\"name\":\"" + JsonEscape(e.name) + "\",\"size\":" + std::to_string(e.size) +
+            ",\"compressedSize\":" + std::to_string(e.compressedSize) + ",\"hash\":\"" +
+            JsonEscape(e.hashHex) + "\",\"compression\":" + std::to_string(e.compressionMethod) +
+            ",\"encrypted\":" + std::to_string(e.encrypted) + ",\"flag\":" +
+            std::to_string(e.encryptionFlag) + ",\"keyId\":" + std::to_string(e.encryptionKeyId) + "}";
+    }
+    json += "]}";
+    return NewJsonString(env, json);
+}
+
+extern "C" JNIEXPORT jstring JNICALL
+Java_com_hozinking_pakunpacker_NativeLib_extractAll(JNIEnv* env, jclass, jstring pakPath, jstring outDir) {
+    const std::string path = JStringToStd(env, pakPath);
+    const std::string output = JStringToStd(env, outDir);
+    std::string extractRoot;
+    std::string error;
+    const int status = PakExtractAll(path.c_str(), output.c_str(), &extractRoot, &error);
+    if (status != PAK_OK) {
+        return NewJsonString(env, "{\"ok\":false,\"code\":" + std::to_string(status) +
+            ",\"error\":\"" + JsonEscape(PakErrorString(status)) +
+            "\",\"detail\":\"" + JsonEscape(error) + "\"}");
+    }
+    return NewJsonString(env, "{\"ok\":true,\"extractRoot\":\"" + JsonEscape(extractRoot) + "\"}");
+}
+
+extern "C" JNIEXPORT jstring JNICALL
+Java_com_hozinking_pakunpacker_NativeLib_verifyResults(JNIEnv* env, jclass) {
+    const auto& results = PakGetVerifyResults();
+    std::string json = "{\"results\":[";
+    for (size_t i = 0; i < results.size(); ++i) {
+        if (i) json += ',';
+        json += "{\"name\":\"" + JsonEscape(results[i].name) + "\",\"ok\":" +
+            std::to_string(results[i].status == 1 ? 1 : 0) + "}";
+    }
+    json += "]}";
+    return NewJsonString(env, json);
+}
+
+extern "C" JNIEXPORT jstring JNICALL
 Java_com_hozinking_pakunpacker_NativeLib_repackAll(JNIEnv* env, jclass, jstring refPakPath, jstring injectDir, jstring outPakPath) {
     std::string refPath = JStringToStd(env, refPakPath);
     std::string injDir = JStringToStd(env, injectDir);
