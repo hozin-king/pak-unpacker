@@ -46,7 +46,10 @@ class AssetTextEditorActivity : AppCompatActivity() {
     }
 
     private val saveText = registerForActivityResult(ActivityResultContracts.CreateDocument("text/plain")) { uri ->
-        if (uri == null) return@registerForActivityResult
+        if (uri == null) {
+            choosingSave = false
+            return@registerForActivityResult
+        }
         try {
             val text = binding.etDraft.text.toString()
             val bytes = AssetTextDocument.encode(text)
