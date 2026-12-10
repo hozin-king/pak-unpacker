@@ -1,0 +1,121 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@color/istana_bg"
+    android:fillViewport="true">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:padding="16dp">
+
+        <TextView
+            android:id="@+id/tvEditorNotice"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:textColor="@color/istana_secondary"
+            android:textSize="14sp" />
+
+        <Button
+            android:id="@+id/btnOpenText"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:backgroundTint="@color/istana_teal"
+            android:text="Buka .lua / .txt"
+            android:textColor="@android:color/white" />
+
+        <TextView
+            android:id="@+id/tvSourceName"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:text="Sumber belum dipilih"
+            android:textColor="@color/istana_text"
+            android:textSize="13sp" />
+
+        <EditText
+            android:id="@+id/etSource"
+            android:layout_width="match_parent"
+            android:layout_height="220dp"
+            android:layout_marginTop="4dp"
+            android:background="@drawable/card_istana"
+            android:fontFamily="monospace"
+            android:gravity="top|start"
+            android:hint="Sumber hanya-baca; pilih teks lalu tekan drag"
+            android:inputType="textMultiLine|textNoSuggestions"
+            android:padding="10dp"
+            android:textColor="@color/istana_text"
+            android:textColorHint="@color/istana_muted"
+            android:textIsSelectable="true"
+            android:textSize="12sp" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal">
+
+            <Button
+                android:id="@+id/btnDragSelection"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:backgroundTint="@color/istana_muted"
+                android:text="Drag pilihan ↓"
+                android:textColor="@android:color/white" />
+
+            <Button
+                android:id="@+id/btnCopyAll"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="8dp"
+                android:layout_weight="1"
+                android:backgroundTint="@color/istana_muted"
+                android:text="Salin semua"
+                android:textColor="@android:color/white" />
+        </LinearLayout>
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:text="Draft yang bisa diedit"
+            android:textColor="@color/istana_text"
+            android:textStyle="bold" />
+
+        <EditText
+            android:id="@+id/etDraft"
+            android:layout_width="match_parent"
+            android:layout_height="260dp"
+            android:layout_marginTop="4dp"
+            android:background="@drawable/card_istana"
+            android:fontFamily="monospace"
+            android:gravity="top|start"
+            android:hint="Edit teks di sini atau drop pilihan dari atas"
+            android:inputType="textMultiLine|textNoSuggestions"
+            android:padding="10dp"
+            android:textColor="@color/istana_text"
+            android:textColorHint="@color/istana_muted"
+            android:textSize="12sp" />
+
+        <TextView
+            android:id="@+id/tvDirty"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="6dp"
+            android:text="Belum ada perubahan"
+            android:textColor="@color/istana_secondary"
+            android:textSize="12sp" />
+
+        <Button
+            android:id="@+id/btnSaveAs"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:backgroundTint="@color/istana_teal"
+            android:text="Simpan sebagai file baru"
+            android:textColor="@android:color/white" />
+    </LinearLayout>
+</ScrollView>
