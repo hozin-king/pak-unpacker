@@ -1,22 +1,20 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
-
-    <!--
-      Pak Unpacker TIDAK meminta izin apa pun.
-      - Tanpa INTERNET (bekerja sepenuhnya offline).
-      - Tanpa READ/WRITE_EXTERNAL_STORAGE dan tanpa MANAGE_EXTERNAL_STORAGE
-        ("Akses semua file"): file .pak dipilih lewat ACTION_OPEN_DOCUMENT
-        dan folder output lewat ACTION_OPEN_DOCUMENT_TREE (SAF).
-      - Engine native (NDK) hanya membaca/menulis di dalam cacheDir
-        aplikasi; hasilnya disalin keluar lewat DocumentFile.
-      - Tanpa root.
-    -->
     <application
         android:allowBackup="true"
         android:icon="@mipmap/ic_launcher"
         android:label="@string/app_name"
         android:supportsRtl="true"
         android:theme="@style/Theme.PakUnpacker">
+        <activity
+            android:name=".AssetTextEditorActivity"
+            android:exported="true"
+            android:label="Editor Teks Aset">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
         <activity
             android:name=".MainActivity"
             android:exported="true">
@@ -26,5 +24,4 @@
             </intent-filter>
         </activity>
     </application>
-
 </manifest>
