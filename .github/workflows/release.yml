@@ -134,8 +134,8 @@ jobs:
           tag_name: v${{ steps.version.outputs.version }}
           name: Pak Unpacker v${{ steps.version.outputs.version }}
           body: |
-            Pak Unpacker v${{ steps.version.outputs.version }} — unpack file .pak PUBG Mobile (analisis saja, tanpa repack).
+            Pak Unpacker v${{ steps.version.outputs.version }} — unpack & repack/edit-save file .pak GTA Definitive Edition Android (GTA III, Vice City, San Andreas).
 
-            Cara pakai: pilih file .pak -> Lihat Isi -> Extract Semua ke folder pilihan.
+            Cara pakai: pilih file .pak -> Lihat Isi -> Extract Semua ke folder pilihan, atau Edit .pak untuk ganti/tambah/hapus file lalu simpan sebagai .pak baru.
             Tanpa internet, tanpa izin penyimpanan (SAF), tanpa root.
           files: Pak-Unpacker-v${{ steps.version.outputs.version }}.apk
