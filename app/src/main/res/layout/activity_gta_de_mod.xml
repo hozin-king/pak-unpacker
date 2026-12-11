@@ -478,6 +478,153 @@
             android:textSize="12sp" />
     </LinearLayout>
 
+    <!-- ============ EDIT .PAK (REPACK) ============ -->
+    <LinearLayout
+        android:id="@+id/sectionEdit"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_marginTop="12dp"
+        android:layout_weight="1"
+        android:orientation="vertical"
+        android:visibility="gone">
+
+        <TextView
+            android:id="@+id/tvRepackStatusGta"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Pilih dulu file .pak di tab Buka .pak."
+            android:textColor="@color/istana_text"
+            android:textSize="14sp"
+            android:textStyle="bold" />
+
+        <Button
+            android:id="@+id/btnRepackLoadGta"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:backgroundTint="@color/istana_teal"
+            android:enabled="false"
+            android:text="Muat Daftar (Epic)"
+            android:textColor="@android:color/white" />
+
+        <TextView
+            android:id="@+id/tvRepackCountGta"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:textColor="@color/istana_muted"
+            android:textSize="12sp" />
+
+        <androidx.recyclerview.widget.RecyclerView
+            android:id="@+id/rvRepackEntriesGta"
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_marginTop="4dp"
+            android:layout_weight="1" />
+
+        <TextView
+            android:id="@+id/tvRepackSelectedGta"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="6dp"
+            android:text="Dipilih: — (ketuk satu file di daftar)"
+            android:textColor="@color/istana_secondary"
+            android:textSize="13sp" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:orientation="horizontal">
+
+            <Button
+                android:id="@+id/btnRepackReplaceGta"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_marginEnd="4dp"
+                android:layout_weight="1"
+                android:backgroundTint="@color/istana_teal"
+                android:enabled="false"
+                android:text="Ganti File"
+                android:textColor="@android:color/white" />
+
+            <Button
+                android:id="@+id/btnRepackDeleteGta"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:backgroundTint="@color/istana_teal"
+                android:enabled="false"
+                android:text="Hapus File"
+                android:textColor="@android:color/white" />
+        </LinearLayout>
+
+        <EditText
+            android:id="@+id/etRepackAddPath"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:background="@drawable/card_istana"
+            android:hint="Path file baru, contoh: /Game/SanAndreas/Textures/x.uasset"
+            android:padding="10dp"
+            android:textColor="@color/istana_text"
+            android:textColorHint="@color/istana_muted"
+            android:textSize="13sp" />
+
+        <Button
+            android:id="@+id/btnRepackAddGta"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="6dp"
+            android:backgroundTint="@color/istana_teal"
+            android:enabled="false"
+            android:text="Tambah File…"
+            android:textColor="@android:color/white" />
+
+        <TextView
+            android:id="@+id/tvRepackPendingGta"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:text="Belum ada operasi repack yang tertunda."
+            android:textColor="@color/istana_secondary"
+            android:textSize="13sp" />
+
+        <Button
+            android:id="@+id/btnRepackSaveGta"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="6dp"
+            android:backgroundTint="@color/istana_teal"
+            android:enabled="false"
+            android:text="Save .pak…"
+            android:textColor="@android:color/white" />
+
+        <ProgressBar
+            android:id="@+id/progressRepackGta"
+            style="?android:attr/progressBarStyleHorizontal"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="6dp"
+            android:progressTint="@color/istana_teal"
+            android:visibility="gone" />
+
+        <TextView
+            android:id="@+id/tvRepackProgressGta"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:textColor="@color/istana_secondary"
+            android:textSize="12sp" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:text="Repack mempertahankan versi pak, mount point, dan metode kompresi asli. File pengganti yang metodenya Zstd/Oodle disimpan tanpa kompresi. Verifikasi dulu .pak hasil dengan UnrealPak di PC sebelum dipakai di game."
+            android:textColor="@color/istana_muted"
+            android:textSize="12sp" />
+    </LinearLayout>
+
     <!-- ============ BOTTOM NAV ============ -->
     <LinearLayout
         android:layout_width="match_parent"
@@ -509,9 +656,19 @@
             android:id="@+id/btnTabInstalled"
             android:layout_width="0dp"
             android:layout_height="wrap_content"
+            android:layout_marginEnd="4dp"
             android:layout_weight="1"
             android:backgroundTint="@color/istana_muted"
             android:text="Mod Terpasang"
+            android:textColor="@android:color/white" />
+
+        <Button
+            android:id="@+id/btnTabEdit"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:backgroundTint="@color/istana_muted"
+            android:text="Edit .pak"
             android:textColor="@android:color/white" />
     </LinearLayout>
 
