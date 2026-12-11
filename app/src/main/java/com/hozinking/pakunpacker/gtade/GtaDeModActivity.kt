@@ -109,6 +109,10 @@ class GtaDeModActivity : AppCompatActivity() {
     private var repakWorkFolderUri: Uri? = null
     private var repakWorkFolderName: String? = null
     private var repakWorkPakName: String? = null
+    // Auto-unpack v1.5.1: setelah .pak dipilih user dan validasi OK,
+    // folder tujuan diminta sekali lalu Unpack Semua jalan otomatis
+    // (tanpa pindah tab manual). Tombol Unpack Semua tetap ada.
+    private var autoUnpackPending = false
     private var pendingPackDir: File? = null
     private var pendingPackAllowIncomplete: Boolean = false
     private var pendingExportEntry: PakEntry? = null
@@ -441,7 +445,8 @@ class GtaDeModActivity : AppCompatActivity() {
         binding.tvPakCountGta.text = ""
         binding.tvPakNameGta.text = "File: $currentPakName"
         binding.tvPakMetaGta.text = "Ukuran: ${GtaDePakValidator.formatSize(size)}"
-        binding.tvPakStatusGta.text = "Memvalidasi struktur .pak…"
+        binding.tvPakStatusGta.text = "Menyalin file ke cache lalu memvalidasi struktur .pak… (file besar makan waktu, sekali saja)"
+        autoUnpackPending = true
         binding.btnListEntriesGta.isEnabled = false
         binding.btnExtractPakGta.isEnabled = false
         isWorking = true
@@ -536,6 +541,7 @@ class GtaDeModActivity : AppCompatActivity() {
             } catch (t: Throwable) {
                 withContext(Dispatchers.Main) {
                     isWorking = false
+                    autoUnpackPending = false
                     binding.tvPakStatusGta.text = "Validasi gagal: ${t.message}"
                 }
             }
@@ -555,6 +561,23 @@ class GtaDeModActivity : AppCompatActivity() {
         binding.btnExtractPakGta.isEnabled = ok
         refreshInstallState()
         refreshRepackState()
+        maybeAutoUnpack()
+    }
+
+    /** v1.5.1: bila .pak baru saja dipilih user dan validasi OK, pindah
+     *  ke tab Edit .pak, minta folder tujuan sekali, lalu Unpack Semua
+     *  jalan otomatis (unpackAllToTree). Batal di pemilih folder =
+     *  tidak jadi unpack; tombol Unpack Semua tetap berfungsi manual. */
+    private fun maybeAutoUnpack() {
+        if (!autoUnpackPending) return
+        autoUnpackPending = false
+        val ok = currentValidation?.status == GtaDePakValidator.Status.VALID ||
+            currentValidation?.status == GtaDePakValidator.Status.VALID_WITH_WARNINGS
+        if (!ok || !RepakEngine.isAvailable) return
+        showTab(3)
+        binding.tvRepakFolderStatus.text =
+            "Otomatis Unpack Semua — pilih folder tujuan untuk isi .pak ini."
+        pickRepakUnpackTreeLauncher.launch(null)
     }
 
     /** Hasil percobaan kunci otomatis. [repakFailed]=true bila repak tidak bisa membaca .pak (struktural) — pemanggil boleh fallback ke validator C++. */
