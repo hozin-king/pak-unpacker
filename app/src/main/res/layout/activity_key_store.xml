@@ -1,7 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Layar "Kunci Tersimpan" (v1.4.0): daftar kunci SM4/AES yang pernah
-     terbukti benar dan otomatis tersimpan di SQL (KeyStoreDb).
-     Daftar dibuat programatik oleh KeyStoreActivity di llKeysContainer. -->
+<!-- Layar "Kunci Tersimpan": daftar kunci SM4/AES yang tersimpan di
+     SQL (KeyStoreDb) — yang TERBUKTI maupun yang BELUM TERBUKTI
+     (kandidat scan, kebijakan v1.5.0). Daftar dibuat programatik
+     oleh KeyStoreActivity di llKeysContainer. -->
 <ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
@@ -25,7 +26,7 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_marginTop="4dp"
-            android:text="Kunci hanya tersimpan setelah terbukti benar (SHA-1 cocok). Hapus kunci bila .pak sudah tidak dipakai."
+            android:text="Kandidat hasil scan langsung tersimpan di sini sebagai “Belum terbukti” — buka .pak terenkripsi dan kunci dicoba otomatis; yang SHA-1-nya cocok ditandai “Terbukti”. Hapus kunci bila .pak sudah tidak dipakai."
             android:textColor="@color/istana_secondary"
             android:textSize="13sp" />
 
@@ -34,7 +35,7 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_marginTop="24dp"
-            android:text="Belum ada kunci tersimpan."
+            android:text="Belum ada kunci tersimpan. Jalankan “Scan Library &amp; Kunci” — kandidat langsung tersimpan di sini sebagai “Belum terbukti”."
             android:textColor="@color/istana_muted"
             android:textSize="14sp"
             android:visibility="gone" />

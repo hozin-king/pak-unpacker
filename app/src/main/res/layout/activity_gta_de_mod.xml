@@ -497,6 +497,123 @@
             android:textSize="14sp"
             android:textStyle="bold" />
 
+        <!-- ============ ALUR FOLDER (repak) v1.5.0 — ALUR UTAMA ============ -->
+        <!-- Unpack Semua dulu ke folder -> edit file di luar -> Repack dari
+             Folder. Semua entri, disusun per path. Engine repak (Rust). -->
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="10dp"
+            android:text="Alur Folder (repak) — cara utama"
+            android:textColor="@color/istana_text"
+            android:textSize="14sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/tvRepakFolderInfo"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="2dp"
+            android:text="Belum ada folder kerja. Unpack Semua dulu ke folder, edit file di folder itu, lalu Repack dari Folder."
+            android:textColor="@color/istana_secondary"
+            android:textSize="12sp" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:orientation="horizontal">
+
+            <Button
+                android:id="@+id/btnRepakUnpackAll"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_marginEnd="4dp"
+                android:layout_weight="1"
+                android:backgroundTint="@color/istana_teal"
+                android:enabled="false"
+                android:text="Unpack Semua"
+                android:textColor="@android:color/white" />
+
+            <Button
+                android:id="@+id/btnRepakPackFolder"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:backgroundTint="@color/istana_teal"
+                android:enabled="false"
+                android:text="Repack dari Folder"
+                android:textColor="@android:color/white" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="6dp"
+            android:orientation="horizontal">
+
+            <Button
+                android:id="@+id/btnRepakImportToFolder"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_marginEnd="4dp"
+                android:layout_weight="1"
+                android:backgroundTint="@color/istana_teal"
+                android:enabled="false"
+                android:text="Import ke Folder…"
+                android:textColor="@android:color/white" />
+
+            <Button
+                android:id="@+id/btnRepakExportOne"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:backgroundTint="@color/istana_teal"
+                android:enabled="false"
+                android:text="Export Satu Entri…"
+                android:textColor="@android:color/white" />
+        </LinearLayout>
+
+        <Button
+            android:id="@+id/btnRepakCancelFolder"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="6dp"
+            android:enabled="false"
+            android:text="Batal (fase ekstrak/pack)" />
+
+        <ProgressBar
+            android:id="@+id/progressRepakFolder"
+            style="?android:attr/progressBarStyleHorizontal"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="6dp"
+            android:progressTint="@color/istana_teal"
+            android:visibility="gone" />
+
+        <TextView
+            android:id="@+id/tvRepakFolderProgress"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:textColor="@color/istana_secondary"
+            android:textSize="12sp" />
+
+        <TextView
+            android:id="@+id/tvRepakFolderStatus"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="2dp"
+            android:textColor="@color/istana_secondary"
+            android:textSize="12sp" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:text="Unpack Semua mengekstrak SEMUA entri ke folder mengikuti persis path di dalam .pak. Repack memakai folder itu kembali. Entri Oodle tidak bisa dibaca di HP dan dilaporkan, bukan dilewati diam-diam. Hasil repack TIDAK terenkripsi walau .pak asal terenkripsi."
+            android:textColor="@color/istana_muted"
+            android:textSize="12sp" />
+
         <Button
             android:id="@+id/btnRepackLoadGta"
             android:layout_width="match_parent"
