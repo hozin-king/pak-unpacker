@@ -26,6 +26,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.io.FileInputStream
 
 /**
  * Layar Mod GTA DE — UI TIPIS SAJA.
@@ -52,6 +53,21 @@ import java.io.File
  * lokasi output via SAF). Repack dikerjakan C++ (gtade_repack.cpp,
  * format Epic/UE4.26) + verifikasi baca-ulang; Kotlin hanya
  * meneruskan Uri/fd dan menampilkan hasil.
+ *
+ * v1.5.0 — ALUR FOLDER (repak, Rust) adalah cara UTAMA: "Unpack
+ * Semua" (semua entri, disusun per path) -> edit file di luar ->
+ * "Repack dari Folder". Repak butuh path filesystem biasa, jadi
+ * Rust bekerja di staging cacheDir dan Kotlin menyalin staging <->
+ * folder SAF user (RepakSaf.kt, streaming 64 KB). Alur satu-file
+ * C++ di atas TETAP ADA sebagai pelengkap / fallback.
+ *
+ * v1.5.0 — KEBIJAKAN KUNCI BARU: kandidat scan langsung tersimpan
+ * ke SQL sebagai "Belum terbukti" (bukan ditunggu SHA-1-nya); saat
+ * .pak terenkripsi dibuka, semua kunci tersimpan dicoba otomatis
+ * (terbukti dulu), yang cocok ditandai terbukti. Hanya bila semua
+ * gagal, dialog input manual muncul; kunci manual yang gagal
+ * DITAWARKAN untuk disimpan sebagai belum terbukti (bukan dibuang
+ * diam-diam).
  */
 class GtaDeModActivity : AppCompatActivity() {
 
@@ -84,6 +100,19 @@ class GtaDeModActivity : AppCompatActivity() {
     private var pendingRepackPath: String? = null
     private var pendingReplUri: Uri? = null
     private var pendingReplName: String? = null
+
+    // ---------- State Alur Folder (repak) v1.5.0 ----------
+    // Folder kerja SAF (tree Uri) hasil Unpack Semua — user mengedit
+    // file di sana dengan file manager; Repack dari Folder membaca
+    // folder itu kembali. Hanya hidup selama activity (tidak
+    // di-persist) — setelah aplikasi ditutup, pilih lagi foldernya.
+    private var repakWorkFolderUri: Uri? = null
+    private var repakWorkFolderName: String? = null
+    private var repakWorkPakName: String? = null
+    private var pendingPackDir: File? = null
+    private var pendingPackAllowIncomplete: Boolean = false
+    private var pendingExportEntry: PakEntry? = null
+    @Volatile private var repakBusy = false
 
     private val pickPakLauncher =
         registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -179,6 +208,59 @@ class GtaDeModActivity : AppCompatActivity() {
             saveRepackTo(uri)
         }
 
+    // ---------- Launcher Alur Folder (repak) v1.5.0 ----------
+    private val pickRepakUnpackTreeLauncher =
+        registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+            if (uri == null) return@registerForActivityResult
+            try {
+                contentResolver.takePersistableUriPermission(
+                    uri,
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION,
+                )
+            } catch (_: SecurityException) {
+            }
+            unpackAllToTree(uri)
+        }
+
+    private val pickRepakPackFolderLauncher =
+        registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+            if (uri == null) return@registerForActivityResult
+            try {
+                contentResolver.takePersistableUriPermission(
+                    uri,
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION,
+                )
+            } catch (_: SecurityException) {
+            }
+            packFromFolder(uri)
+        }
+
+    private val pickRepakImportFileLauncher =
+        registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+            if (uri == null) return@registerForActivityResult
+            importFileToFolder(uri)
+        }
+
+    private val pickRepakExportOneLauncher =
+        registerForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
+            if (uri == null) {
+                pendingExportEntry = null
+                return@registerForActivityResult
+            }
+            exportOneEntryTo(uri)
+        }
+
+    private val pickRepakPackOutputLauncher =
+        registerForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
+            if (uri == null) {
+                // User batal memilih lokasi output — bebaskan state kerja.
+                pendingPackDir = null
+                setRepakFolderWorking(false)
+                return@registerForActivityResult
+            }
+            savePackTo(uri)
+        }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         // Fail-fast di C++ SEBELUM UI apa pun dimuat (Application sudah
@@ -218,6 +300,28 @@ class GtaDeModActivity : AppCompatActivity() {
             }
         }
 
+        // ---------- Alur Folder (repak) v1.5.0 — cara utama ----------
+        binding.btnRepakUnpackAll.setOnClickListener {
+            if (!isWorking && !repakBusy) pickRepakUnpackTreeLauncher.launch(null)
+        }
+        binding.btnRepakPackFolder.setOnClickListener {
+            if (!isWorking && !repakBusy) pickRepakPackFolderLauncher.launch(null)
+        }
+        binding.btnRepakImportToFolder.setOnClickListener {
+            if (!isWorking && !repakBusy && repakWorkFolderUri != null) {
+                pickRepakImportFileLauncher.launch(arrayOf("*/*"))
+            } else {
+                toast("Unpack Semua dulu ke folder, baru bisa Import ke Folder.")
+            }
+        }
+        binding.btnRepakExportOne.setOnClickListener {
+            if (!isWorking && !repakBusy) requestExportOneEntry()
+        }
+        binding.btnRepakCancelFolder.setOnClickListener {
+            RepakEngine.cancel()
+            binding.tvRepakFolderProgress.text = "Membatalkan… (selesai di akhir entri yang sedang berjalan)"
+        }
+
         binding.cardGta3.setOnClickListener { openGameDetail(GtaDeGame.GTA_III) }
         binding.cardGtaVc.setOnClickListener { openGameDetail(GtaDeGame.GTA_VC) }
         binding.cardGtaSa.setOnClickListener { openGameDetail(GtaDeGame.GTA_SA) }
@@ -251,6 +355,9 @@ class GtaDeModActivity : AppCompatActivity() {
         cachedFile?.delete()
         cachedFile = null
         currentAesKeyHex = null
+        RepakEngine.progressListener = null
+        // Bersihkan staging repak (cacheDir) — folder kerja SAF user TIDAK disentuh.
+        runCatching { File(cacheDir, "repak_work").deleteRecursively() }
         super.onDestroy()
     }
 
@@ -344,12 +451,19 @@ class GtaDeModActivity : AppCompatActivity() {
                 cachedFile = cached
                 currentValidation = result
                 if (result.status == GtaDePakValidator.Status.NEEDS_KEY) {
-                    // Index terenkripsi AES: coba dulu kunci yang tersimpan
-                    // di SQL untuk .pak ini (pak_id = sha1 file).
+                    // Index terenkripsi AES — kebijakan kunci v1.5.0:
+                    // 1) jalur cepat: kunci tersimpan untuk .pak ini;
+                    // 2) coba OTOMATIS semua kunci tersimpan (terbukti
+                    //    dulu, lalu belum terbukti) lewat engine repak;
+                    // 3) bila repak tidak bisa membaca .pak ini (mis.
+                    //    v10), coba 20 kunci pertama lewat validator C++;
+                    // 4) hanya bila semua gagal, dialog input manual.
                     val sha1 = result.info?.sha1Hex ?: ""
-                    val saved = if (sha1.isNotEmpty()) runCatching {
+                    val pakId = if (sha1.isNotEmpty()) KeyStoreDb.gtaDePakId(sha1) else ""
+                    val pakName = currentPakName ?: "file.pak"
+                    val saved = if (pakId.isNotEmpty()) runCatching {
                         KeyStoreDb(this@GtaDeModActivity).use { db ->
-                            db.getKey(KeyStoreDb.gtaDePakId(sha1), KeyStoreDb.CIPHER_AES)
+                            db.getKey(pakId, KeyStoreDb.CIPHER_AES)
                         }
                     }.getOrNull() else null
                     if (saved != null) {
@@ -369,12 +483,45 @@ class GtaDeModActivity : AppCompatActivity() {
                             return@launch
                         }
                     }
-                    // Tidak ada kunci tersimpan / kunci tersimpan salah:
+                    // Salinan lokal .pak untuk engine repak (butuh path
+                    // filesystem biasa, bukan Uri SAF).
+                    val cachedForRepak = cached ?: runCatching {
+                        val f = File(cacheDir, "input.pak")
+                        SafHelper.copyUriToFile(this@GtaDeModActivity, uri, f)
+                        f
+                    }.getOrNull()
+                    if (cachedForRepak != null) cachedFile = cachedForRepak
+                    val attempt = tryAutoKeys(cachedForRepak, pakId, pakName)
+                    var provenKey: String? = attempt.provenKey
+                    if (provenKey == null && attempt.repakFailed) {
+                        // Repak tidak bisa membaca .pak ini — fallback C++:
+                        // coba 20 kunci pertama (terbukti dulu) lewat
+                        // validator C++ (fd-based, murah per kunci).
+                        provenKey = tryAutoKeysCpp(uri, pakId, pakName)
+                    }
+                    if (provenKey != null) {
+                        val (r2, cached2) = GtaDePakValidator.validate(this@GtaDeModActivity, uri, provenKey)
+                        if (r2.status == GtaDePakValidator.Status.VALID ||
+                            r2.status == GtaDePakValidator.Status.VALID_WITH_WARNINGS) {
+                            cachedFile = cached2
+                            currentValidation = r2
+                            currentAesKeyHex = provenKey
+                            withContext(Dispatchers.Main) {
+                                isWorking = false
+                                applyValidationResult(r2)
+                                binding.tvPakStatusGta.text =
+                                    binding.tvPakStatusGta.text.toString() +
+                                    "\nKunci tersimpan dicoba otomatis dan cocok (SHA-1) — ditandai Terbukti di SQL, index terbuka."
+                            }
+                            return@launch
+                        }
+                    }
+                    // Tidak ada kunci tersimpan / semua kunci gagal:
                     // minta kunci ke user lewat dialog.
                     withContext(Dispatchers.Main) {
                         isWorking = false
                         binding.tvPakStatusGta.text = result.message +
-                            "\nMasukkan kunci AES-256 (64 karakter hex) untuk membuka index-nya."
+                            "\nSemua kunci tersimpan sudah dicoba otomatis, tidak ada yang cocok. Masukkan kunci AES-256 (64 karakter hex) untuk membuka index-nya."
                         binding.btnListEntriesGta.isEnabled = false
                         binding.btnExtractPakGta.isEnabled = false
                         refreshInstallState()
@@ -410,9 +557,113 @@ class GtaDeModActivity : AppCompatActivity() {
         refreshRepackState()
     }
 
+    /** Hasil percobaan kunci otomatis. [repakFailed]=true bila repak tidak bisa membaca .pak (struktural) — pemanggil boleh fallback ke validator C++. */
+    private data class AutoKeyAttempt(val provenKey: String?, val repakFailed: Boolean)
+
+    /**
+     * Kebijakan v1.5.0: coba otomatis semua kunci AES tersimpan
+     * (terbukti dulu, lalu belum terbukti — urutan KeyStoreDb.listTryOrder,
+     * maks. 200 kunci) lewat engine repak (SHA-1 index + parse index).
+     * Kunci yang terbukti langsung ditandai terbukti=1 di SQL.
+     * Mengembalikan null bila tidak ada kunci / tidak ada yang cocok /
+     * repak tidak tersedia.
+     */
+    private fun tryAutoKeys(cached: File?, pakId: String, pakName: String): AutoKeyAttempt {
+        val file = cached?.takeIf { it.isFile } ?: return AutoKeyAttempt(null, false)
+        if (!RepakEngine.isAvailable) return AutoKeyAttempt(null, true)
+        val keys = runCatching {
+            KeyStoreDb(this).use { db -> db.listTryOrder() }
+        }.getOrElse { emptyList() }
+            .filter { it.cipher == KeyStoreDb.CIPHER_AES }
+            .map { it.keyHex }
+        if (keys.isEmpty()) return AutoKeyAttempt(null, false)
+        val result = runCatching { RepakEngine.tryKeys(file.absolutePath, keys) }.getOrNull()
+            ?: return AutoKeyAttempt(null, true)
+        val proven = result.keyHex?.takeIf { result.proven } ?: return AutoKeyAttempt(null, false)
+        markKeyProvenForPak(proven, pakId, pakName)
+        return AutoKeyAttempt(proven, false)
+    }
+
+    /**
+     * Fallback bila repak tidak bisa membaca .pak (mis. v10): coba 20
+     * kunci pertama (terbukti dulu) lewat validator C++ (fd-based).
+     * Kunci yang terbukti ditandai terbukti=1 di SQL.
+     */
+    private fun tryAutoKeysCpp(uri: Uri, pakId: String, pakName: String): String? {
+        val keys = runCatching {
+            KeyStoreDb(this).use { db -> db.listTryOrder() }
+        }.getOrElse { emptyList() }
+            .filter { it.cipher == KeyStoreDb.CIPHER_AES }
+            .map { it.keyHex }
+            .take(20)
+        for (key in keys) {
+            val (result, _) = runCatching {
+                GtaDePakValidator.validate(this, uri, key)
+            }.getOrNull() ?: continue
+            if (result.status == GtaDePakValidator.Status.VALID ||
+                result.status == GtaDePakValidator.Status.VALID_WITH_WARNINGS) {
+                markKeyProvenForPak(key, pakId, pakName)
+                return key
+            }
+        }
+        return null
+    }
+
+    /** Tandai satu kunci sebagai terbukti untuk .pak ini (pindahkan baris scan bila perlu). */
+    private fun markKeyProvenForPak(keyHex: String, pakId: String, pakName: String) {
+        if (pakId.isEmpty()) return
+        runCatching {
+            KeyStoreDb(this).use { db ->
+                val src = db.listAll().firstOrNull {
+                    it.keyHex.equals(keyHex, ignoreCase = true) &&
+                        it.cipher == KeyStoreDb.CIPHER_AES
+                }
+                if (src != null) {
+                    db.markProven(src.pakId, src.cipher, keyHex, pakId, pakName)
+                } else {
+                    db.saveKey(
+                        pakId, pakName, KeyStoreDb.CIPHER_AES, keyHex,
+                        terbukti = true, sumber = KeyStoreDb.SUMBER_AUTO,
+                    )
+                }
+            }
+        }
+    }
+
+    /**
+     * Kebijakan v1.5.0: kunci manual yang GAGAL ditawarkan untuk
+     * disimpan sebagai "Belum terbukti" (bukan dibuang diam-diam).
+     * Keputusan ada di user lewat dialog ini.
+     */
+    private fun askSaveUnprovenKey(keyHex: String, pakName: String, onSaved: () -> Unit) {
+        AlertDialog.Builder(this)
+            .setTitle("Kunci salah — simpan sebagai belum terbukti?")
+            .setMessage(
+                "Kunci ini SHA-1-nya tidak cocok dengan .pak ini. Simpan sebagai \"Belum terbukti\" supaya dicoba otomatis lagi saat membuka .pak lain?",
+            )
+            .setPositiveButton("Simpan") { _, _ ->
+                val pakId = currentValidation?.info?.sha1Hex?.takeIf { it.isNotEmpty() }
+                    ?.let { KeyStoreDb.gtaDePakId(it) }
+                    ?: KeyStoreDb.scanPakId(keyHex)
+                runCatching {
+                    KeyStoreDb(this).use { db ->
+                        db.saveKey(
+                            pakId, pakName, KeyStoreDb.CIPHER_AES, keyHex,
+                            terbukti = false, sumber = KeyStoreDb.SUMBER_MANUAL,
+                        )
+                    }
+                }
+                toast("Kunci disimpan sebagai Belum terbukti.")
+                onSaved()
+            }
+            .setNegativeButton("Buang", null)
+            .show()
+    }
+
     /** Dialog input kunci AES-256 untuk .pak GTA DE yang index-nya
-     *  terenkripsi (v1.4.0). Kunci HANYA disimpan ke SQL bila validasi
-     *  dengan kunci itu VALID — kunci salah TIDAK disimpan. */
+     *  terenkripsi. Kunci yang terbukti tersimpan ke SQL (terbukti=1,
+     *  sumber="input manual"); kunci yang gagal DITAWARKAN untuk
+     *  disimpan sebagai belum terbukti (kebijakan v1.5.0). */
     private fun showAesKeyDialog() {
         val input = EditText(this).apply {
             hint = "64 karakter hex (AES-256)"
@@ -449,6 +700,8 @@ class GtaDeModActivity : AppCompatActivity() {
                                         KeyStoreDb.gtaDePakId(sha1),
                                         currentPakName ?: "file.pak",
                                         KeyStoreDb.CIPHER_AES, key,
+                                        terbukti = true,
+                                        sumber = KeyStoreDb.SUMBER_MANUAL,
                                     )
                                 }
                             }
@@ -459,12 +712,15 @@ class GtaDeModActivity : AppCompatActivity() {
                                 applyValidationResult(result)
                                 binding.tvPakStatusGta.text =
                                     binding.tvPakStatusGta.text.toString() +
-                                    "\nKunci AES benar — tersimpan otomatis di SQL."
+                                    "\nKunci AES benar — tersimpan otomatis di SQL (Terbukti)."
                             } else {
                                 binding.tvPakStatusGta.text =
-                                    "Kunci AES salah: ${result.message} Kunci TIDAK disimpan."
+                                    "Kunci AES salah: ${result.message}"
                                 binding.btnListEntriesGta.isEnabled = false
                                 binding.btnExtractPakGta.isEnabled = false
+                                // Kebijakan v1.5.0: tawarkan simpan sebagai
+                                // belum terbukti, jangan buang diam-diam.
+                                askSaveUnprovenKey(key, currentPakName ?: "file.pak") {}
                             }
                         }
                     } catch (t: Throwable) {
@@ -561,6 +817,379 @@ class GtaDeModActivity : AppCompatActivity() {
         }
     }
 
+    // ---------- Alur Folder (repak) v1.5.0 — cara utama ----------
+    // Unpack Semua -> edit file di luar -> Repack dari Folder.
+    // Repak (Rust) butuh path filesystem biasa: kerja di staging
+    // cacheDir, lalu Kotlin menyalin staging <-> folder SAF user
+    // (streaming 64 KB, tidak pernah load file utuh ke RAM).
+
+    private fun repakStagingRoot(): File = File(cacheDir, "repak_work").apply { mkdirs() }
+
+    private fun repakStagingDir(kind: String, stem: String): File =
+        File(repakStagingRoot(), "${kind}_$stem").apply { deleteRecursively(); mkdirs() }
+
+    private fun pakStem(): String =
+        (currentPakName ?: "mod.pak").removeSuffix(".pak")
+            .replace(Regex("[^A-Za-z0-9._-]+"), "_")
+            .takeIf { it.isNotEmpty() } ?: "pak"
+
+    private fun setRepakFolderWorking(working: Boolean) {
+        repakBusy = working
+        binding.progressRepakFolder.visibility = if (working) View.VISIBLE else View.GONE
+        binding.btnRepakCancelFolder.isEnabled = working
+        refreshRepakFolderState()
+    }
+
+    private fun refreshRepakFolderState() {
+        val validationOk = currentValidation?.status == GtaDePakValidator.Status.VALID ||
+            currentValidation?.status == GtaDePakValidator.Status.VALID_WITH_WARNINGS
+        val busy = isWorking || repakBusy
+        binding.btnRepakUnpackAll.isEnabled = validationOk && !busy && RepakEngine.isAvailable
+        binding.btnRepakPackFolder.isEnabled = !busy && RepakEngine.isAvailable
+        binding.btnRepakImportToFolder.isEnabled = repakWorkFolderUri != null && !busy
+        binding.btnRepakExportOne.isEnabled =
+            validationOk && !busy && RepakEngine.isAvailable && selectedRepackEntry != null
+        binding.btnRepakCancelFolder.isEnabled = repakBusy
+        if (!RepakEngine.isAvailable) {
+            binding.tvRepakFolderInfo.text =
+                "Engine repak (librepak_jni.so) tidak tersedia di perangkat ini — alur folder tidak bisa dipakai. Coba instal ulang APK."
+        }
+    }
+
+    /** Unpack Semua: ekstrak SEMUA entri ke folder SAF yang dipilih user, disusun per path. */
+    private fun unpackAllToTree(treeUri: Uri) {
+        if (currentPakUri == null) {
+            toast("Pilih dulu file .pak di tab Buka .pak.")
+            return
+        }
+        val cached = cachedFile?.takeIf { it.isFile } ?: run {
+            toast("File .pak belum tersimpan di cache — pilih ulang .pak-nya.")
+            return
+        }
+        if (!RepakEngine.isAvailable) {
+            binding.tvRepakFolderStatus.text = "Engine repak tidak tersedia (librepak_jni.so gagal dimuat)."
+            return
+        }
+        NativeLib.engineGuardEnforceForOp(NativeLib.OP_SAVE)
+        setRepakFolderWorking(true)
+        binding.tvRepakFolderProgress.text = "Unpack Semua…"
+        binding.tvRepakFolderStatus.text = ""
+        lifecycleScope.launch(Dispatchers.IO) {
+            val staging = repakStagingDir("unpack", pakStem())
+            try {
+                RepakEngine.progressListener = { done, total, name ->
+                    runOnUiThread {
+                        binding.tvRepakFolderProgress.text =
+                            "Extract $done/$total: ${name.takeLast(60)}"
+                    }
+                }
+                val result = RepakEngine.extractAll(cached.absolutePath, staging.absolutePath, currentAesKeyHex)
+                if (result.cancelled) {
+                    withContext(Dispatchers.Main) {
+                        binding.tvRepakFolderStatus.text = "Unpack dibatalkan pengguna."
+                    }
+                    return@launch
+                }
+                if (!result.ok) {
+                    withContext(Dispatchers.Main) {
+                        binding.tvRepakFolderStatus.text = "Unpack Semua gagal: ${result.error}"
+                    }
+                    return@launch
+                }
+                // Salin staging -> folder SAF user (streaming, disusun per path).
+                val copy = RepakSaf.copyDirToSaf(this@GtaDeModActivity, staging, treeUri) { done, total, name ->
+                    runOnUiThread {
+                        binding.tvRepakFolderProgress.text =
+                            "Menyalin ke folder $done/$total: ${name.takeLast(60)}"
+                    }
+                }
+                val folderName = SafHelper.queryNameAndSize(this@GtaDeModActivity, treeUri).first
+                    ?: treeUri.lastPathSegment ?: "folder"
+                repakWorkFolderUri = treeUri
+                repakWorkFolderName = folderName
+                repakWorkPakName = currentPakName
+                withContext(Dispatchers.Main) {
+                    val failedText = if (result.failed.isNotEmpty()) {
+                        " Gagal diekstrak (${result.failed.size}): " +
+                            result.failed.take(3).joinToString(", ") { it.path } +
+                            " — lihat manifest .repak-manifest.json di folder. Entri ini TIDAK ikut di repack nanti kecuali kamu menambahkannya sendiri."
+                    } else ""
+                    val copyText = if (copy.failures.isNotEmpty()) {
+                        " Penyalinan ke folder gagal ${copy.failures.size} file: ${copy.failures.take(2).joinToString("; ")}"
+                    } else ""
+                    binding.tvRepakFolderStatus.text =
+                        "Unpack Semua selesai: ${result.written} dari ${result.total} entri ke folder \"$folderName\".$failedText$copyText" +
+                            if (result.aesEncrypted) " (Pak asal terenkripsi — repack nanti TIDAK terenkripsi.)" else ""
+                    binding.tvRepakFolderInfo.text =
+                        "Folder kerja: $folderName (dari ${repakWorkPakName ?: "file.pak"}). Edit file di folder itu, lalu Repack dari Folder."
+                    if (!result.manifest) {
+                        binding.tvRepakFolderStatus.text = binding.tvRepakFolderStatus.text.toString() +
+                            "\nPeringatan: manifest tidak tertulis — Repack dari Folder akan memakai default (v11, Zlib)."
+                    }
+                }
+                // Staging dihapus bila penyalinan bersih; bila ada gagal,
+                // staging dipertahankan untuk percobaan ulang manual.
+                if (copy.failures.isEmpty()) staging.deleteRecursively()
+            } catch (t: Throwable) {
+                withContext(Dispatchers.Main) {
+                    binding.tvRepakFolderStatus.text = "Unpack Semua gagal: ${t.message}"
+                }
+            } finally {
+                RepakEngine.progressListener = null
+                withContext(Dispatchers.Main) {
+                    setRepakFolderWorking(false)
+                    binding.tvRepakFolderProgress.text = ""
+                }
+            }
+        }
+    }
+
+    /** Repack dari Folder: salin folder SAF -> staging, periksa manifest, lalu pack. */
+    private fun packFromFolder(treeUri: Uri) {
+        if (!RepakEngine.isAvailable) {
+            binding.tvRepakFolderStatus.text = "Engine repak tidak tersedia (librepak_jni.so gagal dimuat)."
+            return
+        }
+        NativeLib.engineGuardEnforceForOp(NativeLib.OP_SAVE)
+        setRepakFolderWorking(true)
+        binding.tvRepakFolderProgress.text = "Menyalin folder ke staging…"
+        lifecycleScope.launch(Dispatchers.IO) {
+            val staging = repakStagingDir("pack", pakStem())
+            try {
+                val copy = RepakSaf.copySafToDir(this@GtaDeModActivity, treeUri, staging) { done, total, name ->
+                    runOnUiThread {
+                        binding.tvRepakFolderProgress.text =
+                            "Menyalin dari folder $done/$total: ${name.takeLast(60)}"
+                    }
+                }
+                if (copy.failures.isNotEmpty()) {
+                    withContext(Dispatchers.Main) {
+                        binding.tvRepakFolderStatus.text =
+                            "Gagal menyalin ${copy.failures.size} file dari folder: ${copy.failures.take(2).joinToString("; ")}. Repack dibatalkan."
+                        setRepakFolderWorking(false)
+                    }
+                    return@launch
+                }
+                val check = runCatching { RepakEngine.checkFolder(staging.absolutePath) }.getOrNull()
+                if (check == null) {
+                    withContext(Dispatchers.Main) {
+                        binding.tvRepakFolderStatus.text = "Tidak bisa memeriksa folder (engine repak gagal)."
+                        setRepakFolderWorking(false)
+                    }
+                    return@launch
+                }
+                if (check.files == 0) {
+                    withContext(Dispatchers.Main) {
+                        binding.tvRepakFolderStatus.text = "Folder kosong — tidak ada file yang bisa dikemas."
+                        setRepakFolderWorking(false)
+                    }
+                    return@launch
+                }
+                if (!check.complete) {
+                    withContext(Dispatchers.Main) {
+                        binding.tvRepakFolderStatus.text =
+                            "Folder tidak lengkap: ${check.missingOk.size} file dari .pak asal tidak ada di folder (mis. ${check.missingOk.firstOrNull()}). Unpack ulang atau kembalikan file itu dulu — repack dibatalkan supaya tidak menghasilkan .pak yang diam-diam tidak lengkap."
+                        setRepakFolderWorking(false)
+                    }
+                    return@launch
+                }
+                pendingPackDir = staging
+                if (check.missingFailed.isNotEmpty()) {
+                    // Entri gagal (mis. Oodle) tidak ada di folder — minta konfirmasi.
+                    withContext(Dispatchers.Main) {
+                        AlertDialog.Builder(this@GtaDeModActivity)
+                            .setTitle("Repack tanpa ${check.missingFailed.size} entri?")
+                            .setMessage(
+                                "${check.missingFailed.size} entri dari .pak asal tidak ada di folder karena gagal diekstrak sebelumnya (mis. Oodle): ${check.missingFailed.take(3).joinToString(", ")}. Repack tanpa entri itu, atau batal?",
+                            )
+                            .setPositiveButton("Repack tanpa entri itu") { _, _ ->
+                                pendingPackAllowIncomplete = true
+                                val suggested = (currentPakName ?: "mod.pak").removeSuffix(".pak") + "-repak.pak"
+                                pickRepakPackOutputLauncher.launch(suggested)
+                            }
+                            .setNegativeButton("Batal") { _, _ ->
+                                pendingPackDir = null
+                                setRepakFolderWorking(false)
+                                binding.tvRepakFolderStatus.text = "Repack dibatalkan pengguna."
+                            }
+                            .show()
+                    }
+                    return@launch
+                }
+                pendingPackAllowIncomplete = false
+                withContext(Dispatchers.Main) {
+                    val suggested = (currentPakName ?: "mod.pak").removeSuffix(".pak") + "-repak.pak"
+                    pickRepakPackOutputLauncher.launch(suggested)
+                }
+            } catch (t: Throwable) {
+                withContext(Dispatchers.Main) {
+                    binding.tvRepakFolderStatus.text = "Repack gagal: ${t.message}"
+                    setRepakFolderWorking(false)
+                }
+            }
+        }
+    }
+
+    /** Lanjutan Repack dari Folder: pack staging -> .pak, salin ke lokasi SAF yang dipilih user. */
+    private fun savePackTo(outUri: Uri) {
+        val staging = pendingPackDir ?: run {
+            setRepakFolderWorking(false)
+            return
+        }
+        pendingPackDir = null
+        setRepakFolderWorking(true)
+        binding.tvRepakFolderProgress.text = "Repack…"
+        lifecycleScope.launch(Dispatchers.IO) {
+            val outStaging = File(repakStagingRoot(), "out.pak").apply { delete() }
+            try {
+                RepakEngine.progressListener = { done, total, name ->
+                    runOnUiThread {
+                        binding.tvRepakFolderProgress.text = "Pack $done/$total: ${name.takeLast(60)}"
+                    }
+                }
+                val result = RepakEngine.pack(
+                    staging.absolutePath, outStaging.absolutePath,
+                    version = 0, mountPoint = "", compression = "auto",
+                    allowIncomplete = pendingPackAllowIncomplete,
+                )
+                if (result.cancelled) {
+                    withContext(Dispatchers.Main) {
+                        binding.tvRepakFolderStatus.text = "Repack dibatalkan pengguna."
+                    }
+                    return@launch
+                }
+                if (!result.ok) {
+                    withContext(Dispatchers.Main) {
+                        binding.tvRepakFolderStatus.text = "Repack gagal: ${result.error}"
+                    }
+                    return@launch
+                }
+                contentResolver.openOutputStream(outUri, "w")?.use { out ->
+                    FileInputStream(outStaging).use { input ->
+                        input.copyTo(out, 64 * 1024)
+                        out.flush()
+                    }
+                } ?: error("Tidak bisa menulis ke file output yang dipilih.")
+                withContext(Dispatchers.Main) {
+                    val warnText = if (result.warnings.isNotEmpty()) {
+                        "\nPeringatan: " + result.warnings.joinToString(" ")
+                    } else ""
+                    binding.tvRepakFolderStatus.text =
+                        "Repack selesai: ${result.written} file -> ${GtaDePakValidator.formatSize(result.outSize)} (v${result.version}, ${result.compression}, terverifikasi baca-ulang: ${if (result.verified) "ya" else "TIDAK"}).$warnText"
+                    binding.tvRepakFolderInfo.text =
+                        "Folder kerja: ${repakWorkFolderName ?: "—"} — .pak baru tersimpan di lokasi yang dipilih."
+                }
+            } catch (t: Throwable) {
+                withContext(Dispatchers.Main) {
+                    binding.tvRepakFolderStatus.text = "Repack gagal: ${t.message}"
+                }
+            } finally {
+                RepakEngine.progressListener = null
+                outStaging.delete()
+                staging.deleteRecursively()
+                withContext(Dispatchers.Main) {
+                    setRepakFolderWorking(false)
+                    binding.tvRepakFolderProgress.text = ""
+                }
+            }
+        }
+    }
+
+    /** Import File ke Folder: salin satu file (SAF) ke folder kerja, di path yang diisi di etRepackAddPath. */
+    private fun importFileToFolder(uri: Uri) {
+        val treeUri = repakWorkFolderUri ?: run {
+            toast("Unpack Semua dulu ke folder, baru bisa Import ke Folder.")
+            return
+        }
+        val path = binding.etRepackAddPath.text?.toString()?.trim().orEmpty()
+        val (name, _) = SafHelper.queryNameAndSize(this, uri)
+        val fileName = name ?: uri.lastPathSegment ?: "file"
+        val rel = when {
+            path.isEmpty() -> fileName
+            path.endsWith("/") -> path.trimStart('/') + fileName
+            path.substringAfterLast('/').contains('.') -> path.trimStart('/')
+            else -> path.trimStart('/') + "/" + fileName
+        }
+        if (rel.contains("..") || rel.startsWith("/")) {
+            toast("Path tidak aman (mengandung .. / absolut).")
+            return
+        }
+        setRepakFolderWorking(true)
+        lifecycleScope.launch(Dispatchers.IO) {
+            val stagingFile = File(repakStagingRoot(), "import_tmp").apply { delete() }
+            try {
+                RepakSaf.copyUriToFile(this@GtaDeModActivity, uri, stagingFile)
+                RepakSaf.copyFileToSaf(this@GtaDeModActivity, treeUri, rel, stagingFile)
+                withContext(Dispatchers.Main) {
+                    binding.tvRepakFolderStatus.text =
+                        "Import selesai: $fileName -> $rel di folder \"${repakWorkFolderName ?: "kerja"}\". Repack dari Folder untuk memasukkannya ke .pak baru."
+                }
+            } catch (t: Throwable) {
+                withContext(Dispatchers.Main) {
+                    binding.tvRepakFolderStatus.text = "Import gagal: ${t.message}"
+                }
+            } finally {
+                stagingFile.delete()
+                withContext(Dispatchers.Main) { setRepakFolderWorking(false) }
+            }
+        }
+    }
+
+    /** Export Satu Entri: pilih entri di daftar Edit .pak, ekstrak lewat repak, simpan via SAF. */
+    private fun requestExportOneEntry() {
+        val entry = selectedRepackEntry ?: run {
+            toast("Pilih dulu satu file di daftar Edit .pak (Muat Daftar, lalu ketuk satu file).")
+            return
+        }
+        pendingExportEntry = entry
+        pickRepakExportOneLauncher.launch(
+            entry.name.substringAfterLast('/').takeIf { it.isNotEmpty() } ?: "file.bin",
+        )
+    }
+
+    private fun exportOneEntryTo(outUri: Uri) {
+        val entry = pendingExportEntry ?: return
+        val cached = cachedFile?.takeIf { it.isFile } ?: run {
+            toast("File .pak belum tersimpan di cache — pilih ulang .pak-nya.")
+            return
+        }
+        if (!RepakEngine.isAvailable) {
+            binding.tvRepakFolderStatus.text = "Engine repak tidak tersedia (librepak_jni.so gagal dimuat)."
+            return
+        }
+        setRepakFolderWorking(true)
+        binding.tvRepakFolderProgress.text = "Export ${entry.name}…"
+        lifecycleScope.launch(Dispatchers.IO) {
+            val stagingFile = File(repakStagingRoot(), "one_${entry.name.substringAfterLast('/')}").apply { delete() }
+            try {
+                val size = RepakEngine.extractOne(
+                    cached.absolutePath, entry.name, stagingFile.absolutePath, currentAesKeyHex,
+                )
+                contentResolver.openOutputStream(outUri, "w")?.use { out ->
+                    FileInputStream(stagingFile).use { input ->
+                        input.copyTo(out, 64 * 1024)
+                        out.flush()
+                    }
+                } ?: error("Tidak bisa menulis ke file output yang dipilih.")
+                withContext(Dispatchers.Main) {
+                    binding.tvRepakFolderStatus.text =
+                        "Export selesai: ${entry.name} (${GtaDePakValidator.formatSize(size)})."
+                }
+            } catch (t: Throwable) {
+                withContext(Dispatchers.Main) {
+                    binding.tvRepakFolderStatus.text = "Export gagal: ${t.message}"
+                }
+            } finally {
+                stagingFile.delete()
+                pendingExportEntry = null
+                withContext(Dispatchers.Main) {
+                    setRepakFolderWorking(false)
+                    binding.tvRepakFolderProgress.text = ""
+                }
+            }
+        }
+    }
+
     // ---------- Edit / Repack .pak (C++ gtade_repack.cpp) ----------
 
     private fun loadRepackEntries() {
@@ -646,6 +1275,7 @@ class GtaDeModActivity : AppCompatActivity() {
                 "Buka tab Buka .pak dan pastikan statusnya VALID " +
                 "(atau masukkan kunci AES bila diminta)."
         }
+        refreshRepakFolderState()
     }
 
     private fun saveRepackTo(outUri: Uri) {

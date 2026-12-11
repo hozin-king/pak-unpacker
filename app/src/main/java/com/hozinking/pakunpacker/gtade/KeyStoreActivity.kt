@@ -17,14 +17,16 @@ import java.util.Date
 import java.util.Locale
 
 /**
- * Layar "Kunci Tersimpan" (v1.4.0) — UI TIPIS untuk KeyStoreDb (SQLite).
+ * Layar "Kunci Tersimpan" (v1.4.0, kebijakan simpan diubah v1.5.0) — UI TIPIS untuk KeyStoreDb (SQLite).
  *
- * Menampilkan semua kunci yang pernah TERBUKTI BENAR dan otomatis
- * tersimpan: nama .pak, jenis enkripsi (SM4 / AES), tanggal simpan,
- * dan kunci (hex, dipotong tampilannya). Satu baris = satu kunci,
- * dengan tombol Hapus. Tanpa RecyclerView/adapter baru — baris dibuat
- * programatik di LinearLayout di dalam ScrollView, cukup untuk
- * daftar kunci yang jumlahnya kecil.
+ * Menampilkan SEMUA kunci yang tersimpan: yang TERBUKTI (SHA-1 cocok
+ * saat membuka .pak) maupun yang BELUM TERBUKTI (kandidat hasil scan
+ * yang langsung tersimpan — kebijakan v1.5.0). Badge membedakan keduanya.
+ * Tiap baris: nama .pak / sumber scan, jenis enkripsi (SM4 / AES),
+ * tanggal simpan, kunci (hex, dipotong tampilannya), tombol Hapus.
+ * Tanpa RecyclerView/adapter baru — baris dibuat programatik di
+ * LinearLayout di dalam ScrollView, cukup untuk daftar kunci yang
+ * jumlahnya kecil.
  */
 class KeyStoreActivity : AppCompatActivity() {
 
@@ -62,6 +64,25 @@ class KeyStoreActivity : AppCompatActivity() {
                 textSize = 15f
                 setTextColor(getColor(R.color.istana_text))
             }
+            // Badge status bukti (kebijakan v1.5.0): kandidat scan
+            // langsung tersimpan sebagai "Belum terbukti" dan dicoba
+            // otomatis saat membuka .pak terenkripsi.
+            val badge = TextView(this).apply {
+                text = if (k.terbukti) "✓ Terbukti" else "• Belum terbukti"
+                textSize = 13f
+                setTypeface(android.graphics.Typeface.DEFAULT_BOLD)
+                setTextColor(
+                    getColor(
+                        if (k.terbukti) R.color.istana_teal else R.color.istana_muted,
+                    ),
+                )
+            }
+            val source = TextView(this).apply {
+                text = "Sumber: ${k.sumber}" +
+                    if (!k.terbukti) " — dicoba otomatis saat membuka .pak terenkripsi" else ""
+                textSize = 12f
+                setTextColor(getColor(R.color.istana_secondary))
+            }
             val date = TextView(this).apply {
                 text = "Disimpan: ${dateFmt.format(Date(k.createdAt))}"
                 textSize = 12f
@@ -97,6 +118,8 @@ class KeyStoreActivity : AppCompatActivity() {
                 }
             }
             row.addView(title)
+            row.addView(badge)
+            row.addView(source)
             row.addView(date)
             row.addView(keyHex)
             row.addView(del)
