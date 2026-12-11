@@ -1284,19 +1284,35 @@ bool WriteFullFd(int fd, const unsigned char* data, size_t len) {
     return true;
 }
 
-// Inflate SATU blok zlib (stream zlib lengkap, seperti yang ditulis
-// WriteReplacement). Mengembalikan false bila stream rusak.
-bool InflateOneBlock(const unsigned char* comp, size_t compLen, int outFd,
+// Inflate SATU stream zlib dari fd (offset + panjang terkompresi),
+// input dibaca per chunk 64 KB (kChunk) — tidak pernah memuat
+// seluruh payload/blok terkompresi ke RAM. Menggantikan pola lama
+// (seluruh input di memori) untuk jalur Extract Semua.
+// Mengembalikan false bila stream rusak / I/O gagal.
+bool InflateStreamFd(int fd, int64_t offset, int64_t compLen, int outFd,
                      EVP_MD_CTX* shaCtx) {
+    if (compLen < 0) return false;
     z_stream zs;
     memset(&zs, 0, sizeof(zs));
     if (inflateInit(&zs) != Z_OK) return false;
-    zs.next_in = const_cast<Bytef*>(comp);
-    zs.avail_in = (uInt)compLen;
+    std::vector<unsigned char> in(kChunk);
     std::vector<unsigned char> out(kChunk);
+    int64_t remaining = compLen;
+    int64_t pos = offset;
     int ret = Z_OK;
     bool ok = true;
     while (ret != Z_STREAM_END) {
+        if (zs.avail_in == 0) {
+            if (remaining <= 0) { ok = false; break; }  // input habis, stream belum selesai
+            const size_t want = (size_t)(remaining < (int64_t)kChunk
+                ? remaining : (int64_t)kChunk);
+            if (PreadFull(fd, in.data(), want, pos) != (ssize_t)want) { ok = false; break; }
+            zs.next_in = in.data();
+            zs.avail_in = (uInt)want;
+            pos += (int64_t)want;
+            remaining -= (int64_t)want;
+        }
+        const uInt availInBefore = zs.avail_in;
         zs.next_out = out.data();
         zs.avail_out = (uInt)out.size();
         ret = inflate(&zs, Z_NO_FLUSH);
@@ -1309,10 +1325,63 @@ bool InflateOneBlock(const unsigned char* comp, size_t compLen, int outFd,
             }
         }
         if (ret != Z_OK && ret != Z_STREAM_END && ret != Z_BUF_ERROR) { ok = false; break; }
-        if (ret == Z_BUF_ERROR && zs.avail_in == 0) { ok = false; break; }
+        if (produced == 0 && zs.avail_in == availInBefore && ret != Z_STREAM_END) {
+            // Tanpa progres: kalau input habis di fd tapi masih tersisa
+            // di stream, isi ulang dulu; selain itu stream rusak.
+            if (zs.avail_in == 0 && remaining > 0) continue;
+            ok = false;
+            break;
+        }
     }
     inflateEnd(&zs);
     return ok && ret == Z_STREAM_END;
+}
+
+// Dekompresi SATU frame zstd dari fd (offset + panjang terkompresi),
+// input dibaca per chunk 64 KB via ZSTD streaming — tidak pernah
+// memuat seluruh payload/blok ke RAM. Satu frame per panggilan
+// (tiap blok UE4 maupun entri tanpa daftar blok = satu frame).
+// Mengembalikan false bila frame rusak / I/O gagal.
+bool ZstdDecompressStreamFd(int fd, int64_t offset, int64_t compLen, int outFd,
+                            EVP_MD_CTX* shaCtx) {
+    if (compLen < 0) return false;
+    ZSTD_DStream* ds = ZSTD_createDStream();
+    if (!ds) return false;
+    if (ZSTD_isError(ZSTD_initDStream(ds))) { ZSTD_freeDStream(ds); return false; }
+    std::vector<unsigned char> in(kChunk);
+    std::vector<unsigned char> out(kChunk);
+    ZSTD_inBuffer input = { in.data(), 0, 0 };
+    int64_t remaining = compLen;
+    int64_t pos = offset;
+    bool ok = true;
+    bool frameDone = false;
+    while (!frameDone) {
+        if (input.pos == input.size) {
+            if (remaining <= 0) { ok = false; break; }  // input habis, frame belum selesai
+            const size_t want = (size_t)(remaining < (int64_t)kChunk
+                ? remaining : (int64_t)kChunk);
+            if (PreadFull(fd, in.data(), want, pos) != (ssize_t)want) { ok = false; break; }
+            input.src = in.data();
+            input.size = want;
+            input.pos = 0;
+            pos += (int64_t)want;
+            remaining -= (int64_t)want;
+        }
+        ZSTD_outBuffer output = { out.data(), out.size(), 0 };
+        const size_t ret = ZSTD_decompressStream(ds, &output, &input);
+        if (ZSTD_isError(ret)) { ok = false; break; }
+        if (output.pos > 0) {
+            if (!WriteFullFd(outFd, out.data(), output.pos) ||
+                EVP_DigestUpdate(shaCtx, out.data(), output.pos) != 1) {
+                ok = false;
+                break;
+            }
+        }
+        if (ret == 0) { frameDone = true; break; }  // satu frame selesai
+        if (input.pos == input.size && remaining <= 0) { ok = false; break; }  // input habis, frame belum selesai
+    }
+    ZSTD_freeDStream(ds);
+    return ok && frameDone;
 }
 
 } // namespace
@@ -1333,7 +1402,10 @@ int EpicExtractAllFd(int fd, int64_t fileSize, const char* fileName,
     }
     // SATU scratch buffer 64 KB untuk seluruh operasi extract ini
     // (dipakai ulang per blok / per chunk — tidak ada alokasi besar
-    // per entri, tidak ada load seluruh .pak ke RAM).
+    // per entri, tidak ada load seluruh .pak ke RAM). Helper
+    // InflateStreamFd / ZstdDecompressStreamFd di bawah memakai
+    // buffer in/out 64 KB sendiri per panggilan (dibebaskan saat
+    // kembali), jadi puncak RAM per entri tetap ~192 KB.
     std::vector<unsigned char> buf(kChunk);
     int written = 0;
     std::vector<std::string> failed;
@@ -1382,12 +1454,12 @@ int EpicExtractAllFd(int fd, int64_t fileSize, const char* fileName,
                 }
             } else if (method == "Zlib") {
                 if (e.blocks.empty()) {
-                    // Tanpa daftar blok: perlakukan seluruh payload
-                    // sebagai satu stream zlib.
-                    std::vector<unsigned char> comp((size_t)e.size);
-                    if (e.size < 0 || PreadFull(fd, comp.data(), (size_t)e.size, e.offset) != e.size) {
+                    // Tanpa daftar blok: stream seluruh payload sebagai
+                    // satu stream zlib, input dibaca per chunk 64 KB
+                    // (tidak pernah memuat seluruh payload ke RAM).
+                    if (e.size < 0) {
                         entryOk = false; entryError = "tidak bisa membaca payload";
-                    } else if (!InflateOneBlock(comp.data(), comp.size(), outFd, shaCtx)) {
+                    } else if (!InflateStreamFd(fd, e.offset, e.size, outFd, shaCtx)) {
                         entryOk = false; entryError = "dekompresi zlib gagal";
                     }
                 } else {
@@ -1396,32 +1468,20 @@ int EpicExtractAllFd(int fd, int64_t fileSize, const char* fileName,
                         if (compLen < 0 || compLen > 64LL * 1024 * 1024) {
                             entryOk = false; entryError = "ukuran blok tidak wajar"; break;
                         }
-                        std::vector<unsigned char> comp((size_t)compLen);
-                        if (PreadFull(fd, comp.data(), (size_t)compLen, e.offset + b.first) != compLen) {
-                            entryOk = false; entryError = "tidak bisa membaca blok"; break;
-                        }
-                        if (!InflateOneBlock(comp.data(), comp.size(), outFd, shaCtx)) {
+                        if (!InflateStreamFd(fd, e.offset + b.first, compLen, outFd, shaCtx)) {
                             entryOk = false; entryError = "dekompresi zlib gagal"; break;
                         }
                     }
                 }
             } else if (method == "Zstd") {
-                const size_t outCap = e.blockSize > 0 && e.blockSize <= 1024 * 1024
-                    ? (size_t)e.blockSize : kChunk;
-                std::vector<unsigned char> zout(outCap);
                 if (e.blocks.empty()) {
-                    std::vector<unsigned char> comp((size_t)e.size);
-                    if (e.size < 0 || PreadFull(fd, comp.data(), (size_t)e.size, e.offset) != e.size) {
+                    // Tanpa daftar blok: stream seluruh payload sebagai
+                    // satu frame zstd, input dibaca per chunk 64 KB
+                    // (tidak pernah memuat seluruh payload ke RAM).
+                    if (e.size < 0) {
                         entryOk = false; entryError = "tidak bisa membaca payload";
-                    } else {
-                        const size_t d = ZSTD_decompress(zout.data(), zout.size(),
-                                                         comp.data(), comp.size());
-                        if (ZSTD_isError(d)) {
-                            entryOk = false; entryError = "dekompresi zstd gagal";
-                        } else if (!WriteFullFd(outFd, zout.data(), d) ||
-                                   EVP_DigestUpdate(shaCtx, zout.data(), d) != 1) {
-                            entryOk = false; entryError = "tidak bisa menulis output";
-                        }
+                    } else if (!ZstdDecompressStreamFd(fd, e.offset, e.size, outFd, shaCtx)) {
+                        entryOk = false; entryError = "dekompresi zstd gagal";
                     }
                 } else {
                     for (const auto& b : e.blocks) {
@@ -1429,18 +1489,8 @@ int EpicExtractAllFd(int fd, int64_t fileSize, const char* fileName,
                         if (compLen < 0 || compLen > 64LL * 1024 * 1024) {
                             entryOk = false; entryError = "ukuran blok tidak wajar"; break;
                         }
-                        std::vector<unsigned char> comp((size_t)compLen);
-                        if (PreadFull(fd, comp.data(), (size_t)compLen, e.offset + b.first) != compLen) {
-                            entryOk = false; entryError = "tidak bisa membaca blok"; break;
-                        }
-                        const size_t d = ZSTD_decompress(zout.data(), zout.size(),
-                                                         comp.data(), comp.size());
-                        if (ZSTD_isError(d)) {
+                        if (!ZstdDecompressStreamFd(fd, e.offset + b.first, compLen, outFd, shaCtx)) {
                             entryOk = false; entryError = "dekompresi zstd gagal"; break;
-                        }
-                        if (!WriteFullFd(outFd, zout.data(), d) ||
-                            EVP_DigestUpdate(shaCtx, zout.data(), d) != 1) {
-                            entryOk = false; entryError = "tidak bisa menulis output"; break;
                         }
                     }
                 }
