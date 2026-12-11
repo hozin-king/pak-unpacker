@@ -25,6 +25,7 @@ import android.app.Application
  */
 class PakUnpackerApp : Application() {
     override fun onCreate() {
+        super.onCreate()
         if (!NativeLib.isLoaded) {
             throw RuntimeException(
                 "Native library unavailable: libpakunpacker.so gagal di-load " +
@@ -38,6 +39,5 @@ class PakUnpackerApp : Application() {
         if (code != 0) {
             throw RuntimeException("Integrity check failed")
         }
-        super.onCreate()
     }
 }
