@@ -3,6 +3,7 @@
 #include <vector>
 #include <android/log.h>
 #include "engine.h"
+#include "gtade/gtade_guard.h"
 
 #define LOG_TAG "PakUnpacker"
 
@@ -90,6 +91,9 @@ Java_com_hozinking_pakunpacker_NativeLib_engineVersion(JNIEnv* env, jclass) {
 
 extern "C" JNIEXPORT jstring JNICALL
 Java_com_hozinking_pakunpacker_NativeLib_listEntries(JNIEnv* env, jclass, jstring pakPath) {
+    // Fail-fast gate di C++ (Android 15+ / ARMv8+ / anti-emulator):
+    // diulang di setiap operasi, bukan sekali di startup.
+    gtade::GuardEnforce();
     const std::string path = JStringToStd(env, pakPath);
     PakHeaderInfo header;
     std::vector<PakEntryInfo> entries;
@@ -119,6 +123,7 @@ Java_com_hozinking_pakunpacker_NativeLib_listEntries(JNIEnv* env, jclass, jstrin
 
 extern "C" JNIEXPORT jstring JNICALL
 Java_com_hozinking_pakunpacker_NativeLib_extractAll(JNIEnv* env, jclass, jstring pakPath, jstring outDir) {
+    gtade::GuardEnforce();
     const std::string path = JStringToStd(env, pakPath);
     const std::string output = JStringToStd(env, outDir);
     std::string extractRoot;
@@ -134,6 +139,7 @@ Java_com_hozinking_pakunpacker_NativeLib_extractAll(JNIEnv* env, jclass, jstring
 
 extern "C" JNIEXPORT jstring JNICALL
 Java_com_hozinking_pakunpacker_NativeLib_verifyResults(JNIEnv* env, jclass) {
+    gtade::GuardEnforce();
     const auto& results = PakGetVerifyResults();
     std::string json = "{\"results\":[";
     for (size_t i = 0; i < results.size(); ++i) {
@@ -147,6 +153,7 @@ Java_com_hozinking_pakunpacker_NativeLib_verifyResults(JNIEnv* env, jclass) {
 
 extern "C" JNIEXPORT jstring JNICALL
 Java_com_hozinking_pakunpacker_NativeLib_repackAll(JNIEnv* env, jclass, jstring refPakPath, jstring injectDir, jstring outPakPath) {
+    gtade::GuardEnforce();
     std::string refPath = JStringToStd(env, refPakPath);
     std::string injDir = JStringToStd(env, injectDir);
     std::string outPath = JStringToStd(env, outPakPath);

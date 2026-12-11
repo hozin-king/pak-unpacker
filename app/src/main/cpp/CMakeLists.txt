@@ -1,11 +1,27 @@
 cmake_minimum_required(VERSION 3.22.1)
 project("pakunpacker")
 
+# 64-bit only, minimal ARMv8 ke atas: build selain arm64-v8a ditolak
+# di sini — jangan diam-diam menghasilkan .so 32-bit / x86.
+if(NOT ANDROID_ABI STREQUAL "arm64-v8a")
+    message(FATAL_ERROR "Build ini 64-bit only (ARMv8+): ANDROID_ABI harus arm64-v8a, dapat ${ANDROID_ABI}.")
+endif()
+
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
 add_link_options(-Wl,-z,max-page-size=16384)
 add_compile_definitions(NO_OODLE NDEBUG)
+
+# Hardening (lihat DESIGN-GTA-DE.md bagian Hardening):
+# -O2: optimasi + syarat -D_FORTIFY_SOURCE=2.
+# -fstack-protector-strong + -D_FORTIFY_SOURCE=2: proteksi stack/buffer.
+# -fvisibility=hidden: simbol internal tidak diekspor (hanya fungsi JNI).
+# -Wl,-z,relro,-z,now: RELRO penuh + binding awal (anti GOT overwrite).
+# -s: strip simbol/debug dari .so hasil link.
+add_compile_options(-O2 -fstack-protector-strong -D_FORTIFY_SOURCE=2
+    -fvisibility=hidden -fvisibility-inlines-hidden)
+add_link_options(-Wl,-z,relro,-z,now -s)
 
 set(PRPAK_DIR ${CMAKE_CURRENT_SOURCE_DIR}/prpak)
 set(ZSTD_DIR ${CMAKE_CURRENT_SOURCE_DIR}/zstd)
@@ -41,6 +57,10 @@ set_target_properties(crypto PROPERTIES
 add_library(pakunpacker SHARED
     pak_jni.cpp
     engine.cpp
+    gtade/gtade_guard.cpp
+    gtade/gtade_games.cpp
+    gtade/gtade_pak.cpp
+    gtade/gtade_jni.cpp
     prpak/Core/Cred/CredsManager.cpp
     prpak/Core/Misc/Compression.cpp
     prpak/Core/Pak/PakManager.cpp
