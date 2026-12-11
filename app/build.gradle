@@ -9,14 +9,18 @@ android {
 
     defaultConfig {
         applicationId 'com.hozinking.pakunpacker'
-        minSdk 24
+        // Minimal Android 15 (API 35). Android 14 ke bawah TIDAK didukung
+        // lagi — fail-fast gate di C++ (gtade_guard.cpp) juga menolaknya.
+        minSdk 35
         targetSdk 35
-        versionCode 5
-        versionName '1.0.4'
+        versionCode 6
+        versionName '1.1.0'
 
         ndk {
-            // POCO X6 Pro Hozin (arm64-v8a) + perangkat 32-bit lama.
-            abiFilters 'arm64-v8a', 'armeabi-v7a'
+            // 64-bit only, minimal ARMv8 ke atas. 32-bit (armeabi-v7a)
+            // DIHAPUS — CMake juga menolak ABI selain arm64-v8a, dan
+            // gate C++ menolak perangkat 32-bit / emulator.
+            abiFilters 'arm64-v8a'
         }
 
         externalNativeBuild {
@@ -32,7 +36,13 @@ android {
             minifyEnabled false
         }
         release {
-            minifyEnabled false
+            // R8/ProGuard aktif untuk APK distribusi (lihat proguard-rules.pro):
+            // obfuscate + minify Kotlin/Java. Semua logika penting sudah
+            // di C++ (di-strip), jadi R8 hanya mengecilkan + mengaburkan UI.
+            // APK distribusi WAJIB build release (dengan signing); build
+            // debug hanya untuk tes internal.
+            minifyEnabled true
+            shrinkResources true
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
         }
     }
