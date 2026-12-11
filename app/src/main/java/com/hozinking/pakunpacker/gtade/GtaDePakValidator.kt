@@ -34,7 +34,7 @@ import java.io.File
  *       pak ini utuh. Isi mod .pak memang custom.
  *    b. SHA-1 seluruh file (streaming, di C++) — hanya untuk
  *       membuktikan salinan ter-install identik dengan sumber.
- * 5. File picker di UI memakai mime "*/*". Filter .pak hanya
+ * 5. File picker di UI memakai mime apa pun (tanpa filter tipe). Filter .pak hanya
  *    diterapkan sesudah user memilih.
  *
  * ANTI-LAG / ANTI-CRASH (implementasi di C++):
