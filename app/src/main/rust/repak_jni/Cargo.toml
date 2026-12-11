@@ -1,0 +1,46 @@
+# Cargo.toml — repak_jni (pak-unpacker v1.5.0)
+#
+# JNI bridge tipis: repak 0.2.3 (Rust) <-> Kotlin (RepakEngine.kt).
+# Satu-satunya logika .pak di sini adalah menerjemahkan panggilan JNI
+# ke API repak dan mengembalikan JSON. TIDAK ADA parser .pak sendiri.
+#
+# repak dipakai lewat GIT (tag v0.2.3), BUKAN crates.io — crates.io
+# hanya punya repak 0.1.0 (diperiksa 2026-12-11), sedangkan 0.2.x
+# hanya dirilis sebagai tag GitHub. Tag v0.2.3 terverifikasi ada.
+# Lisensi repak: MIT OR Apache-2.0 (workspace Cargo.toml upstream).
+#
+# Fitur repak yang dipakai: compression (Zlib/Gzip/Zstd/LZ4) +
+# encryption (baca AES-256). Fitur `oodle` SENGAJA TIDAK dipakai:
+# oodle_loader tidak punya cabang cfg untuk target_os="android"
+# (hanya linux/macos/windows) dan tidak ada binary Oodle Android
+# di distribusi OodleUE Sdk 2.9.10 (hanya linux/linuxarm/mac/win/
+# winuwp) — jadi Oodle TIDAK BISA dibaca di HP. Entri Oodle
+# ditolak dengan pesan jelas, bukan dilewati diam-diam.
+[package]
+name = "repak_jni"
+version = "0.1.0"
+edition = "2021"
+description = "JNI bridge: repak (Rust) .pak engine for pak-unpacker v1.5.0 (arm64-v8a only)"
+license = "MIT OR Apache-2.0"
+
+[lib]
+name = "repak_jni"
+crate-type = ["cdylib"]
+
+[dependencies]
+repak = { git = "https://github.com/trumank/repak", tag = "v0.2.3", default-features = false, features = ["compression", "encryption"] }
+aes = "0.8"
+jni = "0.21"
+serde_json = "1.0"
+sha1 = "0.10"
+
+[profile.release]
+# -Os setara Rust: ukuran kecil (APK ditargetkan ~7 MB).
+opt-level = "s"
+strip = true
+lto = false
+# panic = unwind (default): panic TIDAK BOLEH melewati JNI — setiap
+# fungsi JNI membungkus badannya dengan catch_unwind dan mengembalikan
+# JSON error. Jangan ubah ke abort.
+panic = "unwind"
+codegen-units = 1
