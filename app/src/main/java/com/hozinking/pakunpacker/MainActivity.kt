@@ -123,8 +123,8 @@ class MainActivity : AppCompatActivity() {
         // UI tampil dulu sebelum guard, supaya layar tidak hitam saat load native.
         binding = ActivityMainBinding.inflate(layoutInflater)
         setContentView(binding.root)
-        // Guard tetap jalan setelah UI tampil, sebelum interaksi user.
-        NativeLib.engineGuardEnforce()
+        // Guard DINONAKTIFKAN TOTAL (v1.3.1, atas instruksi user):
+        // pemanggilan NativeLib.engineGuardEnforce() dihapus dari sini.
         binding.tvEngineVersion.text = "Engine native: " + safeEngineVersion();
         if(!NativeLib.isLoaded)appendLog("Native engine gagal dimuat: ${NativeLib.loadError?.message}");binding.rvEntries.layoutManager=LinearLayoutManager(this);binding.rvEntries.adapter=adapter;adapter.onItemClick={showEntryDetail(it)};buildCategoryChips();binding.btnPickPak.setOnClickListener{if(!isWorking)pickPakLauncher.launch(arrayOf("*/*"))};binding.btnPickLibrary.setOnClickListener{if(!isWorking)pickLibraryLauncher.launch(arrayOf("*/*"))};binding.btnRootScan.setOnClickListener{if(!isWorking)promptRootLibraryPath()};binding.btnGtaDeMod.setOnClickListener{startActivity(android.content.Intent(this,GtaDeModActivity::class.java))};binding.btnPickObb.setOnClickListener{if(!isWorking)pickObbLauncher.launch(arrayOf("*/*"))};binding.btnList.setOnClickListener{if(!isWorking)listEntries()};binding.btnExtract.setOnClickListener{if(!isWorking&&allEntries.isNotEmpty())pickOutputLauncher.launch(null)};binding.btnSort.setOnClickListener{if(!isWorking)showSortDialog()};binding.btnSummary.setOnClickListener{if(!isWorking&&allEntries.isNotEmpty())showSummary()};binding.etSearch.addTextChangedListener{text->currentQuery=text?.toString()?.trim().orEmpty();applyFilters()};NativeLib.logListener={_,msg->onNativeLog(msg)} }
     override fun onDestroy(){NativeLib.logListener=null;super.onDestroy()}

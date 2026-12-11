@@ -1,43 +1,35 @@
 package com.hozinking.pakunpacker
 
 import android.app.Application
+import android.util.Log
 
 /**
- * Application — fail-fast gate PALING AWAL.
+ * Application.
  *
- * onCreate() adalah titik pertama kode aplikasi berjalan, sebelum
- * activity apa pun dimuat. Di sini:
- * 1. Kalau lib native gagal di-load -> throw (fail-closed: aplikasi
- *    tidak boleh jalan tanpa lib yang berisi semua logika + check).
- * 2. Panggil gtaDeGuardEnforce() (C++): Android 15+ (API 35),
- *    64-bit only minimal ARMv8, dan BUKAN emulator. Gagal = log
- *    kategori umum + abort() di C++ (crash total, tidak bisa
- *    ditangkap Java). Pesan log: "Unsupported Android version" /
- *    "32-bit library detected" / "Emulator blocked" /
- *    "Integrity check failed".
- * 3. Verifikasi native lib dir (hanya .so arm64, ada
- *    libpakunpacker.so) — gagal = throw.
- *
- * Check yang sama diulang di MainActivity.onCreate,
- * GtaDeModActivity.onCreate, dan sebelum setiap operasi
- * buka/edit/save/install/list (lihat DESIGN-GTA-DE.md).
- * Jangan tambah jalan pintas / debug flag di sini.
+ * PROTEKSI RUNTIME DINONAKTIFKAN TOTAL (v1.3.1, atas instruksi user):
+ * tidak ada lagi throw / abort di startup. Kalau lib native gagal
+ * di-load atau verifikasi native lib dir gagal, hanya di-log sebagai
+ * warning — aplikasi tetap membuka UI dan menampilkan error, bukan
+ * mati sebelum Activity. 64-bit only tetap dijamin di build
+ * (abiFilters arm64-v8a, minSdk 35).
  */
 class PakUnpackerApp : Application() {
     override fun onCreate() {
         super.onCreate()
+        // Dulu: throw kalau lib gagal di-load. Sekarang: log warning saja.
         if (!NativeLib.isLoaded) {
-            throw RuntimeException(
-                "Native library unavailable: libpakunpacker.so gagal di-load " +
-                    "(${NativeLib.loadError?.message}). Aplikasi tidak bisa jalan.",
+            Log.w(
+                "PakUnpacker",
+                "Native library gagal di-load: ${NativeLib.loadError?.message}. " +
+                    "Aplikasi tetap dibuka, fitur native tidak tersedia.",
             )
         }
-        // Fail-fast di C++ (abort bila gagal — tidak kembali).
-        NativeLib.engineGuardEnforce()
-        // Integritas dasar native lib dir.
+        // Dulu: engineGuardEnforce() (abort di C++) + throw kalau
+        // engineVerifySoDir gagal. Sekarang: guard tidak dipanggil,
+        // hasil verifikasi hanya di-log sebagai warning.
         val code = NativeLib.engineVerifySoDir(applicationInfo.nativeLibraryDir)
         if (code != 0) {
-            throw RuntimeException("Integrity check failed")
+            Log.w("PakUnpacker", "Verifikasi native lib dir gagal (code=$code), lanjut tanpa proteksi.")
         }
     }
 }
