@@ -55,16 +55,16 @@ object NativeLib {
     @JvmStatic external fun engineVerifySoDir(nativeLibDir: String): Int
     @JvmStatic external fun engineGameProfile(id: Int): String
     @JvmStatic external fun engineCheckTargetPackage(packageName: String): String
-    @JvmStatic external fun engineValidatePakFd(fd: Int, size: Long, fileName: String): String
-    @JvmStatic external fun engineListPakFd(fd: Int, size: Long, fileName: String): String
-    @JvmStatic external fun engineExtractPakFd(fd: Int, size: Long, fileName: String, outDir: String): String
+    @JvmStatic external fun engineValidatePakFd(fd: Int, size: Long, fileName: String, keyHex: String?): String
+    @JvmStatic external fun engineListPakFd(fd: Int, size: Long, fileName: String, keyHex: String?): String
+    @JvmStatic external fun engineExtractPakFd(fd: Int, size: Long, fileName: String, outDir: String, keyHex: String?): String
     @JvmStatic external fun engineSha1Fd(fd: Int, size: Long): String
     @JvmStatic external fun engineCopyFd(srcFd: Int, dstFd: Int, size: Long): String
     @JvmStatic external fun engineSafeTargetName(raw: String): String
     @JvmStatic external fun engineToggleName(name: String, enable: Boolean): String
-    @JvmStatic external fun engineRepackReplace(srcFd: Int, srcSize: Long, srcName: String, entryPath: String, replFd: Int, replSize: Long, outFd: Int): String
-    @JvmStatic external fun engineRepackAdd(srcFd: Int, srcSize: Long, srcName: String, entryPath: String, replFd: Int, replSize: Long, outFd: Int): String
-    @JvmStatic external fun engineRepackRemove(srcFd: Int, srcSize: Long, srcName: String, entryPath: String, outFd: Int): String
+    @JvmStatic external fun engineRepackReplace(srcFd: Int, srcSize: Long, srcName: String, entryPath: String, replFd: Int, replSize: Long, outFd: Int, keyHex: String?): String
+    @JvmStatic external fun engineRepackAdd(srcFd: Int, srcSize: Long, srcName: String, entryPath: String, replFd: Int, replSize: Long, outFd: Int, keyHex: String?): String
+    @JvmStatic external fun engineRepackRemove(srcFd: Int, srcSize: Long, srcName: String, entryPath: String, outFd: Int, keyHex: String?): String
 
     // === GTA DE (gtade_jni.cpp) — JEMBATAN TIPIS SAJA ===
     // Semua logika ada di C++ (gtade_guard / gtade_games / gtade_pak).

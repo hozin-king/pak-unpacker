@@ -21,6 +21,7 @@ class EntriesAdapter : ListAdapter<PakEntry, EntriesAdapter.EntryViewHolder>(DIF
     }
 
     class EntryViewHolder(view: View) : RecyclerView.ViewHolder(view) {
+        val tvBadge: TextView = view.findViewById(R.id.tvEntryBadge)
         val tvName: TextView = view.findViewById(R.id.tvEntryName)
         val tvDetail: TextView = view.findViewById(R.id.tvEntryDetail)
         val tvHash: TextView = view.findViewById(R.id.tvEntryHash)
@@ -34,13 +35,18 @@ class EntriesAdapter : ListAdapter<PakEntry, EntriesAdapter.EntryViewHolder>(DIF
 
     override fun onBindViewHolder(holder: EntryViewHolder, position: Int) {
         val entry = getItem(position)
+        val category = GtaDeCategoryOf.categoryOf(entry.name)
+        holder.tvBadge.text = category.shortCode
+        holder.tvBadge.backgroundTintList = android.content.res.ColorStateList.valueOf(
+            androidx.core.content.ContextCompat.getColor(holder.itemView.context, category.colorRes),
+        )
         holder.tvName.text = entry.fileName
         holder.tvDetail.text = buildString {
             append(formatSize(entry.size))
             append("  •  ")
             append(entry.compressionLabel)
             append("  •  ")
-            append(PubgPak.categoryOf(entry.name).label)
+            append(category.label)
             if (entry.encrypted == 1) append("  •  Terenkripsi")
             if (entry.directory.isNotEmpty()) {
                 append("\n")
