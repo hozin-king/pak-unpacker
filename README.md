@@ -36,7 +36,7 @@ The unpacking engine is a hardened C++ implementation capable of handling standa
 
 ### CI/CD Pipeline
 The repository uses GitHub Actions for automated, reproducible builds:
-1. Builds OpenSSL for target ABIs (`arm64-v8a`, `armeabi-v7a`).
+1. Builds OpenSSL for the target ABI (`arm64-v8a` only, 64-bit ARMv8+).
 2. Compiles the native C++ engine with strict security flags.
 3. Assembles the debug/release APK.
 4. Automatically tags and creates a GitHub Release with the compiled artifact.
@@ -53,3 +53,17 @@ This tool is provided for educational purposes, legitimate reverse engineering, 
 ## Native library key discovery (Android)
 
 The Android app can scan a SAF-selected `.so`, `.dll`, or `.dylib` (maximum 64 MiB) for textual AES-256 and SM4 candidates in ASCII and UTF-16LE strings. AES candidates are only used after the selected standard pak index passes SHA-1 verification against its footer. SM4 candidates are informational only; no verified SM4 validation/use path is available. Scanning is read-only and the selected library remains in app-private cache.
+
+## GTA DE Mod Installer (v1.1.0)
+
+Ekstensi untuk install mod `.pak` GTA Trilogy: The Definitive Edition di Android — GTA III DE (`com.rockstargames.gta3.de` v1.84.3), GTA Vice City DE (`com.rockstargames.gtavc.de` v1.90.0), GTA San Andreas DE (`com.rockstargames.gtasa.de` v1.87.0). Detail lengkap: `DESIGN-GTA-DE.md`.
+
+**Syarat perangkat (fail-fast, tanpa pengecualian):** HP fisik + Android 15+ (API 35) + 64-bit only minimal ARMv8 (arm64-v8a; ARMv8.1/8.2/ARMv9 boleh). Android 14 ke bawah, perangkat 32-bit, dan **emulator apa pun** langsung membuat aplikasi crash di awal dengan pesan logcat yang jelas (`Unsupported Android version` / `32-bit library detected` / `Emulator blocked`). Check ini ada di C++ lib dan diulang sebelum buka/edit/save/install/list `.pak`.
+
+**Arsitektur:** semua logika ada di C++ lib (`app/src/main/cpp/gtade/` — validasi .pak, profil game, install, guard). Kotlin hanya UI tipis + JNI bridge. Validasi **filename-agnostic**: nama file bebas (`mod lambo.pak`, `500-porcheboxster.pak`) — yang dicek struktur pak-nya (magic/footer, index, SHA-1), bukan namanya.
+
+**Cara pakai:** buka aplikasi → tombol "Mod GTA DE (III / VC / SA) — Install .pak" → tab Beranda (3 kartu game) → tab Buka .pak (pilih `.pak` via SAF, validasi otomatis, Lihat Isi, Extract) → pilih game (III/VC/SA) → pilih folder `Android/data/<package>/paks/` (SAF grant) → Install. Tab Mod Terpasang: enable/disable (rename `.pak` ↔ `.pak.disabled`), hapus, backup.
+
+**Penting:** game GTA DE bawaan TIDAK memuat folder `paks/` sendiri — mod baru aktif bila game dipatch Morphe ("Load pak mods", lihat morphe.software). Aplikasi ini hanya meng-install file, tidak mem-patch game. Mod `.pak` lama (pre-1.112) harus dikonversi dulu dengan SA DE Pak Updater di PC. Repack TIDAK tersedia di aplikasi ini.
+
+**Build manual (aman):** buka di Android Studio (JDK 17, NDK 27.2.12479018, CMake 3.22.1, platform android-35) → sync Gradle → Run / Build APK. Atau push ke `main` dan biarkan GitHub Actions membangunnya (workflow `release.yml`; OpenSSL arm64 dibangun otomatis dan di-cache). Jangan jalankan `scripts/` atau `gradlew` dari dalam konten repo yang tidak dikenal tanpa membaca isinya dulu.
