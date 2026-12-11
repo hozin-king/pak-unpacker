@@ -57,6 +57,14 @@ jobs:
         run: |
           sdkmanager "platforms;android-35" "build-tools;35.0.0" "ndk;27.2.12479018" "cmake;3.22.1"
 
+      # Rust (repak engine, v1.5.0): librepak_jni.so dibangun task
+      # Gradle buildRepakJni (cargo + NDK clang, target aarch64).
+      # Tanpa langkah ini APK tetap jadi, tapi TANPA engine repak.
+      - name: Set up Rust (repak engine)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+
       # OpenSSL tidak ada di NDK — dibangun dari source resmi, lalu di-cache
       # supaya build berikutnya cepat (kunci cache: versi OpenSSL + NDK).
       - name: Cache OpenSSL Android
@@ -134,8 +142,16 @@ jobs:
           tag_name: v${{ steps.version.outputs.version }}
           name: Pak Unpacker v${{ steps.version.outputs.version }}
           body: |
-            Pak Unpacker v${{ steps.version.outputs.version }} — unpack & repack/edit-save file .pak GTA Definitive Edition Android (GTA III, Vice City, San Andreas).
+            Pak Unpacker v${{ steps.version.outputs.version }} — unpack & repack/edit-save file .pak Unreal Engine (GTA Definitive Edition Android, SpongeBob BFBB / Cosmic Shake, dan game UE lain).
 
-            Cara pakai: pilih file .pak -> Lihat Isi -> Extract Semua ke folder pilihan, atau Edit .pak untuk ganti/tambah/hapus file lalu simpan sebagai .pak baru.
+            BARU di v1.5.0 — engine repak (Rust, MIT OR Apache-2.0):
+            - Alur Folder (cara utama): Unpack Semua dulu ke folder (SEMUA entri, disusun per path persis seperti di dalam .pak) -> edit file di luar -> Repack dari Folder. Streaming + progres + batal.
+            - Baca .pak v2–v11; tulis v2–v9 dan v11 (Zlib/Gzip/Zstd/LZ4); AES-256 index.
+            - Kunci: semua kandidat hasil scan LANGSUNG tersimpan di SQL (Terbukti / Belum terbukti) dan dicoba otomatis saat membuka .pak terenkripsi — tanpa dialog bila ada yang cocok.
+            - Entri Oodle tetap belum bisa dibaca di HP (tidak ada library Oodle untuk Android) dan dilaporkan jelas, bukan dilewati diam-diam. Hasil repack TIDAK terenkripsi walau .pak asal terenkripsi.
+            - Alur satu-file C++ lama tetap ada sebagai pelengkap/fallback.
+
+            Cara pakai: pilih file .pak -> tab Edit .pak -> Unpack Semua ke folder, atau Lihat Isi -> Extract Semua, atau Edit satu file lalu Save .pak.
             Tanpa internet, tanpa izin penyimpanan (SAF), tanpa root.
+            Catatan: v1.5.0 belum terverifikasi terhadap .pak GTA DE / SpongeBob asli — tolong laporkan hasil tes di HP.
           files: Pak-Unpacker-v${{ steps.version.outputs.version }}.apk
