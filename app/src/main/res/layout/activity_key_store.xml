@@ -1,0 +1,57 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Layar "Kunci Tersimpan" (v1.4.0): daftar kunci SM4/AES yang pernah
+     terbukti benar dan otomatis tersimpan di SQL (KeyStoreDb).
+     Daftar dibuat programatik oleh KeyStoreActivity di llKeysContainer. -->
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@color/istana_bg"
+    android:padding="16dp">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical">
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="Kunci Tersimpan"
+            android:textColor="@color/istana_text"
+            android:textSize="20sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:text="Kunci hanya tersimpan setelah terbukti benar (SHA-1 cocok). Hapus kunci bila .pak sudah tidak dipakai."
+            android:textColor="@color/istana_secondary"
+            android:textSize="13sp" />
+
+        <TextView
+            android:id="@+id/tvKeysEmpty"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="24dp"
+            android:text="Belum ada kunci tersimpan."
+            android:textColor="@color/istana_muted"
+            android:textSize="14sp"
+            android:visibility="gone" />
+
+        <LinearLayout
+            android:id="@+id/llKeysContainer"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="16dp"
+            android:orientation="vertical" />
+
+        <Button
+            android:id="@+id/btnCloseKeys"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="24dp"
+            android:text="Tutup" />
+
+    </LinearLayout>
+</ScrollView>

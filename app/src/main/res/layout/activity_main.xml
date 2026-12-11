@@ -19,7 +19,7 @@
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
         android:layout_marginTop="2dp"
-        android:text="Unpack file .pak PUBG Mobile — analisis saja, tanpa repack."
+        android:text="Unpack &amp; repack file .pak GTA Definitive Edition (III / VC / SA) — streaming, tanpa load ke RAM."
         android:textColor="@color/istana_secondary"
         android:textSize="13sp" />
 
@@ -61,31 +61,23 @@
             android:textColor="@android:color/white" />
 
         <Button
-            android:id="@+id/btnPickLibrary"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="4dp"
-            android:backgroundTint="@color/istana_teal"
-            android:text="Select Native Library &amp; Scan Keys"
-            android:textColor="@android:color/white" />
-
-        <Button
-            android:id="@+id/btnRootScan"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="4dp"
-            android:backgroundTint="@color/istana_muted"
-            android:text="Root: scan path library (Magisk / KernelSU)"
-            android:textSize="13sp"
-            android:textColor="@android:color/white" />
-
-        <Button
             android:id="@+id/btnGtaDeMod"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:layout_marginTop="8dp"
             android:backgroundTint="@color/istana_teal"
             android:text="Mod GTA DE (III / VC / SA) — Install .pak"
+            android:textColor="@android:color/white" />
+
+        <!-- Menu overflow (v1.4.0): Library scan, Root scan, Pilih .obb,
+             dan Kunci Tersimpan pindah ke sini supaya tombol tidak rame. -->
+        <Button
+            android:id="@+id/btnMore"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:backgroundTint="@color/istana_muted"
+            android:text="Lainnya ▾"
             android:textColor="@android:color/white" />
     </LinearLayout>
 
@@ -118,7 +110,7 @@
             android:textColor="@android:color/white" />
     </LinearLayout>
 
-    <!-- Aksi pak: urutkan / ringkasan / OBB -->
+    <!-- Aksi pak: urutkan / ringkasan -->
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
@@ -140,20 +132,10 @@
             android:id="@+id/btnSummary"
             android:layout_width="0dp"
             android:layout_height="wrap_content"
-            android:layout_marginEnd="8dp"
             android:layout_weight="1"
             android:backgroundTint="@color/istana_teal"
             android:enabled="false"
             android:text="Ringkasan"
-            android:textColor="@android:color/white" />
-
-        <Button
-            android:id="@+id/btnPickObb"
-            android:layout_width="0dp"
-            android:layout_height="wrap_content"
-            android:layout_weight="1"
-            android:backgroundTint="@color/istana_teal"
-            android:text="Pilih .obb"
             android:textColor="@android:color/white" />
     </LinearLayout>
 
