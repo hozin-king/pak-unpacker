@@ -1,11 +1,16 @@
-// gtade_guard.cpp — implementasi fail-fast gate (lihat gtade_guard.h).
+// gtade_guard.cpp — implementasi gate (lihat gtade_guard.h).
 //
-// Aturan keras file ini:
+// PROTEKSI RUNTIME DINONAKTIFKAN TOTAL (v1.3.1, atas instruksi user):
+// GuardEnforce() / GuardEnforceForOp() sekarang no-op — hasil check
+// hanya di-log sebagai warning, TIDAK PERNAH abort() / throw.
+// 64-bit only tetap dijamin di BUILD, bukan di runtime:
+// abiFilters 'arm64-v8a' di app/build.gradle + #error __aarch64__
+// di bawah (toolchain menolak ABI lain).
+//
+// Aturan file ini (untuk check yang tersisa):
 // - Semua keputusan di sini, di C++. Java hanya memanggil.
 // - Log hanya kategori umum. JANGAN log nilai properti, nama file,
 //   atau detail internal check ke logcat.
-// - Gagal = abort() (SIGABRT), bukan exception — supaya tidak bisa
-//   ditangkap / di-bypass dari Java.
 #include "gtade_guard.h"
 
 #include <android/api-level.h>
@@ -168,17 +173,24 @@ int GuardCheckForOp(int /*op*/) {
 }
 
 void GuardEnforce() {
+    // DINONAKTIFKAN TOTAL (v1.3.1, atas instruksi user): hasil check
+    // hanya di-log sebagai warning. TIDAK PERNAH abort(), apa pun
+    // hasil GuardCheck() — aplikasi harus tetap membuka UI.
     const int code = GuardCheck();
-    if (code == kGuardOk) return;
-    __android_log_print(ANDROID_LOG_FATAL, GTADE_LOG_TAG, "%s", MessageFor(code));
-    abort();
+    if (code != kGuardOk) {
+        __android_log_print(ANDROID_LOG_WARN, GTADE_LOG_TAG,
+                            "guard disabled: %s", MessageFor(code));
+    }
 }
 
 void GuardEnforceForOp(int op) {
+    // DINONAKTIFKAN TOTAL (v1.3.1, atas instruksi user): sama seperti
+    // GuardEnforce() — hanya log warning, TIDAK PERNAH abort().
     const int code = GuardCheckForOp(op);
-    if (code == kGuardOk) return;
-    __android_log_print(ANDROID_LOG_FATAL, GTADE_LOG_TAG, "%s", MessageFor(code));
-    abort();
+    if (code != kGuardOk) {
+        __android_log_print(ANDROID_LOG_WARN, GTADE_LOG_TAG,
+                            "guard disabled: %s", MessageFor(code));
+    }
 }
 
 int GuardVerifySoDir(const char* nativeLibDir) {

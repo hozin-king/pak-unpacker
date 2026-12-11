@@ -43,15 +43,16 @@ enum GuardFailure {
 // Tidak pernah log detail internal — hanya kategori di enforce.
 int GuardCheck();
 
-// Fail-fast: bila GuardCheck() gagal, log kategori umum (FATAL)
-// lalu abort() — proses mati total, tidak bisa ditangkap Java.
-// Bila lolos, kembali normal.
-[[noreturn]] void GuardEnforce();
+// DINONAKTIFKAN TOTAL (v1.3.1, atas instruksi user): tidak lagi
+// fail-fast. Bila GuardCheck() gagal, hanya di-log sebagai warning
+// (ANDROID_LOG_WARN) dan fungsi kembali normal — TIDAK PERNAH abort().
+// Bila lolos, kembali normal seperti biasa.
+void GuardEnforce();
 
 // Sama seperti GuardEnforce(), tapi untuk satu operasi. Check yang
 // dijalankan sama persis (startup/open/edit/save/install/list semua
 // memanggil check yang sama di C++).
-[[noreturn]] void GuardEnforceForOp(int op);
+void GuardEnforceForOp(int op);
 int GuardCheckForOp(int op);
 
 // Cek integritas dasar native lib dir: path harus mengandung "arm64",
