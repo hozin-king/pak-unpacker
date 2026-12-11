@@ -42,6 +42,35 @@ object NativeLib {
 
     @JvmStatic external fun engineVersion(): String
 
+    // === GTA DE (gtade_jni.cpp) — JEMBATAN TIPIS SAJA ===
+    // Semua logika ada di C++ (gtade_guard / gtade_games / gtade_pak).
+    // Fungsi-fungsi ini hanya meneruskan parameter dan hasil JSON.
+    // Setiap fungsi (kecuali gtaDeGuardCheck) menjalankan
+    // GuardEnforce() di C++ dulu: Android 15+, ARMv8+ 64-bit only,
+    // anti-emulator — gagal = crash total (abort), tidak bisa
+    // ditangkap dari Java.
+    @JvmStatic external fun gtaDeGuardEnforce()
+    @JvmStatic external fun gtaDeGuardEnforceForOp(op: Int)
+    @JvmStatic external fun gtaDeGuardCheck(): Int
+    @JvmStatic external fun gtaDeVerifySoDir(nativeLibDir: String): Int
+    @JvmStatic external fun gtaDeGameProfile(id: Int): String
+    @JvmStatic external fun gtaDeCheckTargetPackage(packageName: String): String
+    @JvmStatic external fun gtaDeValidatePakFd(fd: Int, size: Long, fileName: String): String
+    @JvmStatic external fun gtaDeSha1Fd(fd: Int, size: Long): String
+    @JvmStatic external fun gtaDeCopyFd(srcFd: Int, dstFd: Int, size: Long): String
+    @JvmStatic external fun gtaDeSafeTargetName(raw: String): String
+    @JvmStatic external fun gtaDeToggleName(name: String, enable: Boolean): String
+
+    companion object {
+        // Kode operasi guard — HARUS sama dengan GuardOp di gtade_guard.h.
+        const val OP_STARTUP = 0
+        const val OP_OPEN = 1
+        const val OP_EDIT = 2
+        const val OP_SAVE = 3
+        const val OP_INSTALL = 4
+        const val OP_LIST = 5
+    }
+
     /** Dipanggil dari native. Jangan panggil dari Kotlin. */
     @JvmStatic
     fun onNativeLog(type: Int, msg: String) {
