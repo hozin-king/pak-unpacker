@@ -208,6 +208,18 @@
         android:textColor="@color/istana_secondary"
         android:textSize="13sp" />
 
+    <!-- Batalkan extract otomatis (v1.5.1): hanya muncul selama
+         auto-extract berjalan; tombol manual lain tetap ada. -->
+    <Button
+        android:id="@+id/btnAutoCancel"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="4dp"
+        android:backgroundTint="@color/istana_muted"
+        android:text="Batalkan extract"
+        android:textColor="@android:color/white"
+        android:visibility="gone" />
+
     <ScrollView
         android:id="@+id/scrollLog"
         android:layout_width="match_parent"
