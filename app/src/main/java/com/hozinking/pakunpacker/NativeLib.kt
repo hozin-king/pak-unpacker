@@ -97,18 +97,17 @@ object NativeLib {
     @JvmStatic external fun gtaDeRepackAdd(srcFd: Int, srcSize: Long, srcName: String, entryPath: String, replFd: Int, replSize: Long, outFd: Int): String
     @JvmStatic external fun gtaDeRepackRemove(srcFd: Int, srcSize: Long, srcName: String, entryPath: String, outFd: Int): String
 
-        // Kode operasi guard — HARUS sama dengan GuardOp di gtade_guard.h.
+    // Kode operasi guard — HARUS sama dengan GuardOp di gtade_guard.h.
     // const di badan object (bukan companion object: companion tidak
     // boleh ada di dalam object — "Modifier 'companion' is not
     // applicable inside 'standalone object'"). Pemakaian tetap
     // NativeLib.OP_OPEN dst, nilai tidak berubah.
-        const val OP_STARTUP = 0
-        const val OP_OPEN = 1
-        const val OP_EDIT = 2
-        const val OP_SAVE = 3
-        const val OP_INSTALL = 4
+    const val OP_STARTUP = 0
+    const val OP_OPEN = 1
+    const val OP_EDIT = 2
+    const val OP_SAVE = 3
+    const val OP_INSTALL = 4
     const val OP_LIST = 5
-        
 
     /** Dipanggil dari native. Jangan panggil dari Kotlin. */
     @JvmStatic
