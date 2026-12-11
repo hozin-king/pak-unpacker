@@ -96,8 +96,13 @@ object GtaDePakValidator {
      * Validasi [uri] yang dipilih user lewat SAF — via NATIVE.
      * Mengembalikan hasil + File cache (null kecuali jalur native
      * butuh cache copy — pemanggil wajib hapus bila sudah selesai).
+     * @param aesKeyHex kunci AES-256 hex (64 karakter) untuk index
+     *   .pak terenkripsi, atau null. Kunci yang diberikan di sini
+     *   diasumsikan sudah terbukti / sedang dicoba — C++ menolaknya
+     *   bila SHA-1 index tidak cocok, dan pemanggil yang menyimpan
+     *   kunci ke KeyStoreDb hanya bila validasi VALID.
      */
-    fun validate(context: Context, uri: Uri): Pair<ValidationResult, File?> {
+    fun validate(context: Context, uri: Uri, aesKeyHex: String? = null): Pair<ValidationResult, File?> {
         val (displayName, size) = SafHelper.queryNameAndSize(context, uri)
         val fileName = displayName ?: uri.lastPathSegment ?: "file.pak"
 
@@ -126,7 +131,7 @@ object GtaDePakValidator {
 
         val fd = GtaDePakStream.openReadFd(context, uri)
         try {
-            val json = JSONObject(NativeLib.engineValidatePakFd(fd, size, fileName))
+            val json = JSONObject(NativeLib.engineValidatePakFd(fd, size, fileName, aesKeyHex))
             val status = when (json.optString("status")) {
                 "VALID" -> Status.VALID
                 "VALID_WITH_WARNINGS" -> Status.VALID_WITH_WARNINGS

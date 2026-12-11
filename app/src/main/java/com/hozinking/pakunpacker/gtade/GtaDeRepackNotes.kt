@@ -21,8 +21,10 @@ package com.hozinking.pakunpacker.gtade
  *   fungsi lama itu tetap ada di NativeLib.kt sebagai backup).
  *
  * Batasan repack GTA DE (lihat DESIGN-GTA-DE.md §8):
- * - Hanya pak Epic standar versi 3..8 (GTA DE = versi 8). Pak
- *   terenkripsi (index/entri) ditolak.
+ * - Pak Epic standar versi 8..11 (GTA DE = versi 11, UE 4.26).
+ *   Pak dengan index terenkripsi butuh kunci AES-256 (v1.4.0:
+ *   dialog kunci + auto-simpan ke SQL); entri terenkripsi per-entri
+ *   ditolak.
  * - Versi pak, mount point, GUID, dan daftar metode kompresi
  *   dipertahankan dari pak sumber.
  * - File pengganti: metode asli None -> mentah; Zlib -> zlib

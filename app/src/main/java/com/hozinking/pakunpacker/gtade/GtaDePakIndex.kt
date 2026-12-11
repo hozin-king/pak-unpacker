@@ -11,7 +11,7 @@ import java.io.File
 import java.io.FileInputStream
 
 /**
- * Daftar isi + extract .pak — lewat SINGLE ENGINE C++ (v1.3.0).
+ * Daftar isi + extract .pak — lewat SINGLE ENGINE C++ (v1.4.0).
  *
  * Aturan modul ini:
  * - Daftar isi TIDAK dimuat saat validasi. Baru dimuat saat user
@@ -19,11 +19,14 @@ import java.io.FileInputStream
  *   (Dispatchers.IO dari pemanggil), dengan progress.
  * - Parsing index dilakukan SATU parser Epic di C++
  *   (SingleEngine.listFile -> engineListPakFd) dari file cache.
- *   Gagal = fallback ke listEntries lama (prpak) — backup, tidak dihapus.
+ *   Fallback ke listEntries lama (prpak) HANYA bila Single Engine
+ *   menyatakan pak ini BUKAN Epic ("magic/footer tidak ditemukan").
+ *   Pak Epic yang gagal dibaca TIDAK difallback — errornya dilempar
+ *   ke UI apa adanya, bukan disembunyikan.
  * - Extract dilakukan Single Engine (engineExtractPakFd, zlib/zstd
  *   streaming per entri di native, SHA-1 diverifikasi). Kotlin hanya
  *   memindahkan hasil extract dari cache ke folder SAF pilihan user
- *   (byte pump). Fallback ke extractAll lama bila Single Engine menolak.
+ *   (byte pump). Fallback ke extractAll lama HANYA bila bukan Epic.
  * - UI menampilkan hasil lewat RecyclerView (ListAdapter + DiffUtil,
  *   recycle row) — ribuan entri tidak pernah dirender sekaligus.
  *   Search/filter dilakukan di Dispatchers.Default, bukan di UI.
@@ -41,6 +44,7 @@ object GtaDePakIndex {
      * @param cachedFile file cache yang sudah disiapkan validator
      *   (jalur native) — boleh null; bila null, file disalin chunked
      *   via native dan cache-nya dihapus setelah selesai.
+     * @param aesKeyHex kunci AES-256 hex untuk index terenkripsi, atau null.
      * @param onProgress dipanggil (langkah, done, total) bila tersedia.
      * @throws IllegalStateException dengan pesan Bahasa Indonesia bila
      *   file tidak bisa di-list.
@@ -50,6 +54,7 @@ object GtaDePakIndex {
         uri: Uri,
         fileSize: Long,
         cachedFile: File?,
+        aesKeyHex: String? = null,
         onProgress: ((step: String, done: Long, total: Long) -> Unit)? = null,
     ): List<PakEntry> {
         NativeLib.engineGuardEnforceForOp(NativeLib.OP_OPEN)
@@ -63,22 +68,27 @@ object GtaDePakIndex {
             dest
         }
         try {
-            return listViaNative(cached)
+            return listViaNative(cached, aesKeyHex)
         } finally {
             if (owned) cached.delete()
         }
     }
 
+    /** Pesan C++ saat footer/magic Epic tidak ditemukan = bukan pak Epic. */
+    private fun isNotEpic(t: Throwable): Boolean =
+        (t.message ?: "").contains("magic/footer tidak ditemukan")
+
     /** Daftar entri lewat SINGLE ENGINE (parser Epic, streaming).
-     *  Fallback: bila Single Engine menolak pak ini (mis. pak PUBGM /
-     *  terenkripsi), pakai listEntries lama (prpak) — jalur backup
-     *  yang tetap ada, tidak dihapus. */
-    private fun listViaNative(cached: File): List<PakEntry> {
+     *  Fallback ke listEntries lama (prpak) HANYA bila pak ini BUKAN
+     *  Epic. Pak Epic yang gagal dibaca dilempar ke pemanggil —
+     *  JANGAN disembunyikan lewat fallback. */
+    private fun listViaNative(cached: File, aesKeyHex: String? = null): List<PakEntry> {
         try {
-            return SingleEngine.listFile(cached)
+            return SingleEngine.listFile(cached, aesKeyHex)
         } catch (t: Throwable) {
-            // Single Engine menolak pak ini (mis. pak PUBGM /
-            // terenkripsi) — jatuh kembali ke engine lama di bawah.
+            // Bukan Epic -> jalur lama (prpak) masih boleh dicoba.
+            // Epic tapi gagal -> lempar apa adanya.
+            if (!isNotEpic(t)) throw t
         }
         val json = JSONObject(NativeLib.listEntries(cached.absolutePath))
         if (!json.optBoolean("ok")) {
@@ -115,6 +125,7 @@ object GtaDePakIndex {
         fileSize: Long,
         cachedFile: File?,
         outTreeUri: Uri,
+        aesKeyHex: String? = null,
         onProgress: ((step: String, done: Long, total: Long) -> Unit)? = null,
     ): ExtractReport {
         NativeLib.engineGuardEnforceForOp(NativeLib.OP_SAVE)
@@ -130,7 +141,7 @@ object GtaDePakIndex {
             extractDir.deleteRecursively()
             extractDir.mkdirs()
             onProgress?.invoke("Extract Single Engine…", 0, fileSize)
-            val root = extractViaSingleEngine(cached, extractDir)
+            val root = extractViaSingleEngine(cached, extractDir, aesKeyHex)
             val files = root.walkTopDown().filter { it.isFile }.toList()
             val outTree = DocumentFile.fromTreeUri(context, outTreeUri)
                 ?: error("Folder tujuan tidak bisa dibuka.")
@@ -155,18 +166,19 @@ object GtaDePakIndex {
 
     /**
      * Extract via SINGLE ENGINE (parser Epic, streaming 64 KB, SHA-1
-     * per entri). Fallback: bila Single Engine menolak pak ini,
-     * pakai extractAll lama (prpak) — jalur backup yang tetap ada,
-     * tidak dihapus. Mengembalikan folder root hasil extract.
+     * per entri). Fallback ke extractAll lama (prpak) HANYA bila pak
+     * ini BUKAN Epic. Pak Epic yang gagal di-extract dilempar ke
+     * pemanggil — JANGAN disembunyikan lewat fallback.
+     * Mengembalikan folder root hasil extract.
      */
-    private fun extractViaSingleEngine(cached: File, extractDir: File): File {
+    private fun extractViaSingleEngine(cached: File, extractDir: File, aesKeyHex: String? = null): File {
         try {
             val pfd = android.os.ParcelFileDescriptor.open(
                 cached, android.os.ParcelFileDescriptor.MODE_READ_ONLY,
             )
             val fd = pfd.detachFd()
             try {
-                val result = SingleEngine.extractPakFd(fd, cached.length(), cached.name, extractDir)
+                val result = SingleEngine.extractPakFd(fd, cached.length(), cached.name, extractDir, aesKeyHex)
                 if (result.failed.isNotEmpty()) {
                     // Entri yang gagal dilewati dan dilaporkan pemanggil
                     // lewat ExtractReport — bukan crash.
@@ -176,7 +188,9 @@ object GtaDePakIndex {
                 GtaDePakStream.closeFd(fd)
             }
         } catch (t: Throwable) {
-            // Fallback ke engine lama (prpak) bila Single Engine menolak.
+            // Bukan Epic -> jalur lama (prpak) masih boleh dicoba.
+            // Epic tapi gagal -> lempar apa adanya.
+            if (!isNotEpic(t)) throw t
             val json = JSONObject(NativeLib.extractAll(cached.absolutePath, extractDir.absolutePath))
             if (!json.optBoolean("ok")) {
                 error(

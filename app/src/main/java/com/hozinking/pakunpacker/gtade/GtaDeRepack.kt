@@ -70,6 +70,7 @@ object GtaDeRepack {
      * tidak bisa membaca pak Epic). Dipakai tab Edit.
      * @param cachedFile file cache yang sudah disiapkan validator
      *   (boleh null — bila null, file disalin chunked via native).
+     * @param aesKeyHex kunci AES-256 hex untuk index terenkripsi, atau null.
      */
     fun listEpic(
         context: Context,
@@ -77,6 +78,7 @@ object GtaDeRepack {
         fileSize: Long,
         fileName: String,
         cachedFile: File?,
+        aesKeyHex: String? = null,
     ): List<PakEntry> {
         NativeLib.engineGuardEnforceForOp(NativeLib.OP_OPEN)
         val existing = cachedFile?.takeIf { it.exists() }
@@ -88,7 +90,7 @@ object GtaDeRepack {
         }
         try {
             // Daftar isi via SINGLE ENGINE (parser Epic tunggal).
-            return SingleEngine.listFile(cached)
+            return SingleEngine.listFile(cached, aesKeyHex)
         } finally {
             if (owned) cached.delete()
         }
@@ -100,8 +102,11 @@ object GtaDeRepack {
      * @param op "replace" | "add" | "remove"
      * @param replUri file pengganti (wajib untuk replace/add, null untuk remove)
      * @param replSize ukuran file pengganti (-1 bila tidak ada)
+     * @param aesKeyHex kunci AES-256 hex untuk index terenkripsi, atau null.
      * @throws IllegalStateException dengan pesan Bahasa Indonesia bila gagal.
-     *   Bila gagal, file output dihapus supaya tidak ada .pak setengah jadi.
+     *   Bila gagal, file output setengah jadi DIHAPUS supaya tidak ada
+     *   .pak rusak — dan penghapusan itu DISEBUTKAN di pesan error,
+     *   bukan diam-diam.
      */
     fun run(
         context: Context,
@@ -113,6 +118,7 @@ object GtaDeRepack {
         replUri: Uri?,
         replSize: Long,
         outUri: Uri,
+        aesKeyHex: String? = null,
     ): RepackResult {
         NativeLib.engineGuardEnforceForOp(NativeLib.OP_SAVE)
         require(op == "replace" || op == "add" || op == "remove") { "Operasi repack tidak dikenal: $op" }
@@ -126,17 +132,18 @@ object GtaDeRepack {
             if (replUri != null) replFd = GtaDePakStream.openReadFd(context, replUri)
             outFd = GtaDePakStream.openWriteFd(context, outUri)
             val json = when (op) {
-                "replace" -> SingleEngine.repackReplace(srcFd, srcSize, srcName, entryPath, replFd, replSize, outFd)
-                "add" -> SingleEngine.repackAdd(srcFd, srcSize, srcName, entryPath, replFd, replSize, outFd)
-                else -> SingleEngine.repackRemove(srcFd, srcSize, srcName, entryPath, outFd)
+                "replace" -> SingleEngine.repackReplace(srcFd, srcSize, srcName, entryPath, replFd, replSize, outFd, aesKeyHex)
+                "add" -> SingleEngine.repackAdd(srcFd, srcSize, srcName, entryPath, replFd, replSize, outFd, aesKeyHex)
+                else -> SingleEngine.repackRemove(srcFd, srcSize, srcName, entryPath, outFd, aesKeyHex)
             }
             val result = parseResult(json)
             if (!result.ok) {
                 // Hapus output setengah jadi supaya tidak ada .pak rusak.
+                // Penghapusan ini disebutkan di pesan error di bawah.
                 runCatching {
                     context.contentResolver.delete(outUri, null, null)
                 }
-                error(result.message)
+                error(result.message + " File output setengah jadi sudah dihapus.")
             }
             return result
         } finally {

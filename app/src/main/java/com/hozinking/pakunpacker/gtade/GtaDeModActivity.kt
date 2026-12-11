@@ -7,10 +7,12 @@ import android.os.Bundle
 import android.util.TypedValue
 import android.view.View
 import android.widget.Button
+import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.widget.addTextChangedListener
 import androidx.lifecycle.lifecycleScope
@@ -46,7 +48,7 @@ import java.io.File
  *
  * Tab Edit .pak (repack): pilih .pak di tab Buka -> tab Edit ->
  * "Muat Daftar (Epic)" -> ketuk satu entri -> "Ganti File" (atau
- * "Hapus File" / isi path + "Tambah File") -> "Save .pak" (pilih
+ * "Hapus File" / isi path + "Import File") -> "Save .pak" (pilih
  * lokasi output via SAF). Repack dikerjakan C++ (gtade_repack.cpp,
  * format Epic/UE4.26) + verifikasi baca-ulang; Kotlin hanya
  * meneruskan Uri/fd dan menampilkan hasil.
@@ -62,6 +64,11 @@ class GtaDeModActivity : AppCompatActivity() {
     private var currentPakName: String? = null
     private var currentPakSize: Long = -1
     private var currentValidation: GtaDePakValidator.ValidationResult? = null
+    // Kunci AES-256 (hex, 64 karakter) untuk .pak yang index-nya
+    // terenkripsi — diisi dari SQL (kunci tersimpan) atau dialog input,
+    // HANYA sesudah terbukti benar (validasi VALID). Diteruskan ke
+    // semua operasi C++ (list / extract / repack). v1.4.0.
+    private var currentAesKeyHex: String? = null
     private var cachedFile: File? = null
     private var allEntries: List<PakEntry> = emptyList()
     private var backupFolderUri: Uri? = null
@@ -243,6 +250,7 @@ class GtaDeModActivity : AppCompatActivity() {
     override fun onDestroy() {
         cachedFile?.delete()
         cachedFile = null
+        currentAesKeyHex = null
         super.onDestroy()
     }
 
@@ -320,6 +328,7 @@ class GtaDeModActivity : AppCompatActivity() {
         currentPakSize = size
         cachedFile?.delete()
         cachedFile = null
+        currentAesKeyHex = null
         allEntries = emptyList()
         adapter.submitList(emptyList())
         binding.tvPakCountGta.text = ""
@@ -334,17 +343,48 @@ class GtaDeModActivity : AppCompatActivity() {
                 val (result, cached) = GtaDePakValidator.validate(this@GtaDeModActivity, uri)
                 cachedFile = cached
                 currentValidation = result
+                if (result.status == GtaDePakValidator.Status.NEEDS_KEY) {
+                    // Index terenkripsi AES: coba dulu kunci yang tersimpan
+                    // di SQL untuk .pak ini (pak_id = sha1 file).
+                    val sha1 = result.info?.sha1Hex ?: ""
+                    val saved = if (sha1.isNotEmpty()) runCatching {
+                        KeyStoreDb(this@GtaDeModActivity).use { db ->
+                            db.getKey(KeyStoreDb.gtaDePakId(sha1), KeyStoreDb.CIPHER_AES)
+                        }
+                    }.getOrNull() else null
+                    if (saved != null) {
+                        val (r2, cached2) = GtaDePakValidator.validate(this@GtaDeModActivity, uri, saved)
+                        if (r2.status == GtaDePakValidator.Status.VALID ||
+                            r2.status == GtaDePakValidator.Status.VALID_WITH_WARNINGS) {
+                            cachedFile = cached2
+                            currentValidation = r2
+                            currentAesKeyHex = saved
+                            withContext(Dispatchers.Main) {
+                                isWorking = false
+                                applyValidationResult(r2)
+                                binding.tvPakStatusGta.text =
+                                    binding.tvPakStatusGta.text.toString() +
+                                    "\nKunci AES tersimpan dipakai (SQL) — index terbuka."
+                            }
+                            return@launch
+                        }
+                    }
+                    // Tidak ada kunci tersimpan / kunci tersimpan salah:
+                    // minta kunci ke user lewat dialog.
+                    withContext(Dispatchers.Main) {
+                        isWorking = false
+                        binding.tvPakStatusGta.text = result.message +
+                            "\nMasukkan kunci AES-256 (64 karakter hex) untuk membuka index-nya."
+                        binding.btnListEntriesGta.isEnabled = false
+                        binding.btnExtractPakGta.isEnabled = false
+                        refreshInstallState()
+                        showAesKeyDialog()
+                    }
+                    return@launch
+                }
                 withContext(Dispatchers.Main) {
                     isWorking = false
-                    binding.tvPakStatusGta.text = result.message +
-                        if (result.info?.warnings?.isNotEmpty() == true) {
-                            "\nPeringatan: " + result.info.warnings.joinToString(" ")
-                        } else ""
-                    val ok = result.status == GtaDePakValidator.Status.VALID ||
-                        result.status == GtaDePakValidator.Status.VALID_WITH_WARNINGS
-                    binding.btnListEntriesGta.isEnabled = ok
-                    binding.btnExtractPakGta.isEnabled = ok
-                    refreshInstallState()
+                    applyValidationResult(result)
                 }
             } catch (t: Throwable) {
                 withContext(Dispatchers.Main) {
@@ -353,6 +393,90 @@ class GtaDeModActivity : AppCompatActivity() {
                 }
             }
         }
+    }
+
+    /** Terapkan hasil validasi ke UI (dipakai sesudah validasi awal
+     *  maupun sesudah kunci AES terbukti). */
+    private fun applyValidationResult(result: GtaDePakValidator.ValidationResult) {
+        binding.tvPakStatusGta.text = result.message +
+            if (result.info?.warnings?.isNotEmpty() == true) {
+                "\nPeringatan: " + result.info.warnings.joinToString(" ")
+            } else ""
+        val ok = result.status == GtaDePakValidator.Status.VALID ||
+            result.status == GtaDePakValidator.Status.VALID_WITH_WARNINGS
+        binding.btnListEntriesGta.isEnabled = ok
+        binding.btnExtractPakGta.isEnabled = ok
+        refreshInstallState()
+        refreshRepackState()
+    }
+
+    /** Dialog input kunci AES-256 untuk .pak GTA DE yang index-nya
+     *  terenkripsi (v1.4.0). Kunci HANYA disimpan ke SQL bila validasi
+     *  dengan kunci itu VALID — kunci salah TIDAK disimpan. */
+    private fun showAesKeyDialog() {
+        val input = EditText(this).apply {
+            hint = "64 karakter hex (AES-256)"
+            inputType = android.text.InputType.TYPE_CLASS_TEXT
+            setSingleLine(true)
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Kunci AES .pak terenkripsi")
+            .setMessage("Index .pak ini terenkripsi AES-256. Masukkan kunci 64 karakter hex. Kunci yang benar otomatis tersimpan di SQL untuk .pak ini.")
+            .setView(input)
+            .setPositiveButton("Buka") { _, _ ->
+                val key = KeyStoreDb.normalizeKeyHex(input.text?.toString() ?: "")
+                if (!KeyStoreDb.isValidAesKeyHex(key)) {
+                    toast("Kunci harus 64 karakter hex (0-9, a-f).")
+                    binding.tvPakStatusGta.text = "Kunci AES tidak valid (bukan 64 karakter hex). Kunci TIDAK disimpan."
+                    return@setPositiveButton
+                }
+                val uri = currentPakUri ?: return@setPositiveButton
+                isWorking = true
+                binding.tvPakStatusGta.text = "Mencoba kunci AES…"
+                lifecycleScope.launch(Dispatchers.IO) {
+                    try {
+                        val (result, cached) = GtaDePakValidator.validate(this@GtaDeModActivity, uri, key)
+                        cachedFile = cached
+                        currentValidation = result
+                        val ok = result.status == GtaDePakValidator.Status.VALID ||
+                            result.status == GtaDePakValidator.Status.VALID_WITH_WARNINGS
+                        if (ok) {
+                            currentAesKeyHex = key
+                            val sha1 = result.info?.sha1Hex ?: ""
+                            if (sha1.isNotEmpty()) runCatching {
+                                KeyStoreDb(this@GtaDeModActivity).use { db ->
+                                    db.saveKey(
+                                        KeyStoreDb.gtaDePakId(sha1),
+                                        currentPakName ?: "file.pak",
+                                        KeyStoreDb.CIPHER_AES, key,
+                                    )
+                                }
+                            }
+                        }
+                        withContext(Dispatchers.Main) {
+                            isWorking = false
+                            if (ok) {
+                                applyValidationResult(result)
+                                binding.tvPakStatusGta.text =
+                                    binding.tvPakStatusGta.text.toString() +
+                                    "\nKunci AES benar — tersimpan otomatis di SQL."
+                            } else {
+                                binding.tvPakStatusGta.text =
+                                    "Kunci AES salah: ${result.message} Kunci TIDAK disimpan."
+                                binding.btnListEntriesGta.isEnabled = false
+                                binding.btnExtractPakGta.isEnabled = false
+                            }
+                        }
+                    } catch (t: Throwable) {
+                        withContext(Dispatchers.Main) {
+                            isWorking = false
+                            binding.tvPakStatusGta.text = "Gagal coba kunci: ${t.message}"
+                        }
+                    }
+                }
+            }
+            .setNegativeButton("Batal", null)
+            .show()
     }
 
     private fun listPakEntries() {
@@ -365,7 +489,7 @@ class GtaDeModActivity : AppCompatActivity() {
         lifecycleScope.launch(Dispatchers.IO) {
             try {
                 val entries = GtaDePakIndex.listEntries(
-                    this@GtaDeModActivity, uri, currentPakSize, cachedFile,
+                    this@GtaDeModActivity, uri, currentPakSize, cachedFile, currentAesKeyHex,
                 ) { step, done, total ->
                     runOnUiThread {
                         binding.tvProgressPakGta.text =
@@ -416,7 +540,7 @@ class GtaDeModActivity : AppCompatActivity() {
         lifecycleScope.launch(Dispatchers.IO) {
             try {
                 val report = GtaDePakIndex.extractToTree(
-                    this@GtaDeModActivity, uri, currentPakSize, cachedFile, outTreeUri,
+                    this@GtaDeModActivity, uri, currentPakSize, cachedFile, outTreeUri, currentAesKeyHex,
                 ) { step, done, total ->
                     runOnUiThread { binding.tvProgressPakGta.text = "$step ($done/$total)" }
                 }
@@ -453,7 +577,7 @@ class GtaDeModActivity : AppCompatActivity() {
             try {
                 val entries = GtaDeRepack.listEpic(
                     this@GtaDeModActivity, uri, currentPakSize,
-                    currentPakName ?: "file.pak", cachedFile,
+                    currentPakName ?: "file.pak", cachedFile, currentAesKeyHex,
                 )
                 repackEntries = entries
                 selectedRepackEntry = null
@@ -508,12 +632,19 @@ class GtaDeModActivity : AppCompatActivity() {
         val opText = when (pendingRepackOp) {
             "replace" -> "Siap save: GANTI '${pendingRepackPath}' dengan file '${pendingReplName}'."
             "add" -> "Siap save: TAMBAH '${pendingRepackPath}' dari file '${pendingReplName}'."
-            "remove" -> "Siap save: HAPUS '${pendingRepackPath}' dari .pak (jadi delete record)."
+            "remove" -> "Siap save: HAPUS '${pendingRepackPath}' dari .pak."
             else -> "Belum ada operasi repack yang tertunda."
         }
         binding.tvRepackPendingGta.text = opText
         if (!hasPak) {
             binding.tvRepackStatusGta.text = "Pilih dulu file .pak di tab Buka .pak."
+        } else if (!validationOk) {
+            // Penjelasan saat tombol Import File nonaktif (item 3):
+            // user harus tahu kenapa, bukan sekadar tombol mati.
+            binding.tvRepackStatusGta.text =
+                "Import File belum aktif: .pak harus valid dulu. " +
+                "Buka tab Buka .pak dan pastikan statusnya VALID " +
+                "(atau masukkan kunci AES bila diminta)."
         }
     }
 
@@ -536,7 +667,7 @@ class GtaDeModActivity : AppCompatActivity() {
             try {
                 val result = GtaDeRepack.run(
                     this@GtaDeModActivity, srcUri, currentPakSize,
-                    currentPakName ?: "file.pak", op, path, replUri, replSize, outUri,
+                    currentPakName ?: "file.pak", op, path, replUri, replSize, outUri, currentAesKeyHex,
                 )
                 withContext(Dispatchers.Main) {
                     isWorking = false

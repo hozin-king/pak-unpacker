@@ -9,7 +9,7 @@ import org.json.JSONObject
 import java.io.File
 
 /**
- * Single Engine (v1.3.0) — SATU-SATUNYA jalur .pak yang dipakai UI.
+ * Single Engine (v1.4.0) — SATU-SATUNYA jalur .pak yang dipakai UI.
  *
  * File ini hanya jembatan tipis ke `NativeLib.engine*` (JNI
  * single_engine_jni.cpp -> single_engine.cpp -> SATU parser Epic
@@ -18,9 +18,15 @@ import java.io.File
  *
  * Jalur lama (NativeLib.listEntries/extractAll/gtaDe*,
  * UePak.kt/PubgPak.kt di MainActivity) TETAP ADA di repo sebagai
- * BACKUP dan tidak dihapus — hanya tidak dipakai di sini. Kalau
- * Single Engine menolak sebuah .pak, pemanggil BOLEH jatuh kembali
- * ke jalur backup lama (lihat GtaDePakIndex / MainActivity).
+ * BACKUP dan tidak dihapus — hanya dipakai untuk pak keluarga PUBGM
+ * yang BUKAN Epic (lihat ListResult.NotEpic). Pak Epic yang GAGAL
+ * dibuka Single Engine TIDAK BOLEH jatuh diam-diam ke jalur lama:
+ * kegagalannya ditampilkan ke user apa adanya (ListResult.Failed).
+ *
+ * aesKeyHex: kunci AES-256 hex (64 karakter) untuk index .pak
+ * terenkripsi, atau null bila tidak ada. Kunci yang terbukti benar
+ * (SHA-1 index cocok) disimpan otomatis ke KeyStoreDb dan dipakai
+ * lagi otomatis saat pak yang sama dibuka.
  */
 object SingleEngine {
 
@@ -31,6 +37,19 @@ object SingleEngine {
         val failed: List<String>,
     )
 
+    /** Hasil list isi .pak — membedakan "bukan Epic" dari "Epic tapi gagal". */
+    sealed class ListResult {
+        data class Success(val entries: List<PakEntry>) : ListResult()
+        /** Bukan .pak Epic (mis. keluarga PUBGM): pemanggil BOLEH pakai jalur lama. */
+        data object NotEpic : ListResult()
+        /** .pak Epic tapi gagal dibaca — JANGAN fallback, tampilkan pesannya. */
+        data class Failed(val message: String) : ListResult()
+    }
+
+    /** Pesan C++ saat footer/magic Epic tidak ditemukan = bukan pak Epic. */
+    private fun isNotEpicMessage(message: String): Boolean =
+        message.contains("magic/footer tidak ditemukan")
+
     fun guard(op: Int) = NativeLib.engineGuardEnforceForOp(op)
 
     fun version(): String = try {
@@ -39,16 +58,16 @@ object SingleEngine {
         "SingleEngine (tidak bisa dimuat: ${t.message})"
     }
 
-    /** Validasi .pak — JSON mentah Single Engine (status VALID/INVALID). */
-    fun validatePakFd(fd: Int, size: Long, fileName: String): JSONObject {
+    /** Validasi .pak — JSON mentah Single Engine (status VALID/INVALID/NEEDS_KEY). */
+    fun validatePakFd(fd: Int, size: Long, fileName: String, aesKeyHex: String? = null): JSONObject {
         guard(NativeLib.OP_OPEN)
-        return JSONObject(NativeLib.engineValidatePakFd(fd, size, fileName))
+        return JSONObject(NativeLib.engineValidatePakFd(fd, size, fileName, aesKeyHex))
     }
 
     /** Daftar isi .pak Epic (metadata saja, paging di UI). */
-    fun listPak(fd: Int, size: Long, fileName: String): List<PakEntry> {
+    fun listPak(fd: Int, size: Long, fileName: String, aesKeyHex: String? = null): List<PakEntry> {
         guard(NativeLib.OP_OPEN)
-        val json = JSONObject(NativeLib.engineListPakFd(fd, size, fileName))
+        val json = JSONObject(NativeLib.engineListPakFd(fd, size, fileName, aesKeyHex))
         if (!json.optBoolean("ok")) {
             error(json.optString("error", "List isi .pak gagal."))
         }
@@ -72,12 +91,38 @@ object SingleEngine {
         return out
     }
 
+    /** Daftar isi dengan klasifikasi gagal (dipakai routing utama). */
+    fun listPakResult(fd: Int, size: Long, fileName: String, aesKeyHex: String? = null): ListResult {
+        return try {
+            val entries = listPak(fd, size, fileName, aesKeyHex)
+            if (entries.isEmpty()) {
+                ListResult.Failed("Struktur pak terbaca, tapi index-nya kosong (0 entri).")
+            } else {
+                ListResult.Success(entries)
+            }
+        } catch (t: Throwable) {
+            val msg = t.message.orEmpty()
+            if (isNotEpicMessage(msg)) ListResult.NotEpic else ListResult.Failed(msg.ifEmpty { "List isi .pak gagal." })
+        }
+    }
+
     /** Daftar isi dari file lokal (buka fd baca, tutup lagi). */
-    fun listFile(file: File): List<PakEntry> {
+    fun listFile(file: File, aesKeyHex: String? = null): List<PakEntry> {
         val pfd = ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
         val fd = pfd.detachFd()
         try {
-            return listPak(fd, file.length(), file.name)
+            return listPak(fd, file.length(), file.name, aesKeyHex)
+        } finally {
+            GtaDePakStream.closeFd(fd)
+        }
+    }
+
+    /** Daftar isi dari file lokal, dengan klasifikasi gagal. */
+    fun listFileResult(file: File, aesKeyHex: String? = null): ListResult {
+        val pfd = ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
+        val fd = pfd.detachFd()
+        try {
+            return listPakResult(fd, file.length(), file.name, aesKeyHex)
         } finally {
             GtaDePakStream.closeFd(fd)
         }
@@ -89,9 +134,9 @@ object SingleEngine {
      * @return ExtractResult — `failed` berisi entri yang dilewati
      *   (mis. metode kompresi tidak didukung), bukan crash.
      */
-    fun extractPakFd(fd: Int, size: Long, fileName: String, outDir: File): ExtractResult {
+    fun extractPakFd(fd: Int, size: Long, fileName: String, outDir: File, aesKeyHex: String? = null): ExtractResult {
         guard(NativeLib.OP_SAVE)
-        val json = JSONObject(NativeLib.engineExtractPakFd(fd, size, fileName, outDir.absolutePath))
+        val json = JSONObject(NativeLib.engineExtractPakFd(fd, size, fileName, outDir.absolutePath, aesKeyHex))
         if (!json.optBoolean("ok")) {
             error(json.optString("error", "Extract .pak gagal."))
         }
@@ -108,28 +153,28 @@ object SingleEngine {
     }
 
     /** Extract dari Uri SAF (buka fd baca, tutup lagi). */
-    fun extractUri(context: Context, uri: Uri, size: Long, fileName: String, outDir: File): ExtractResult {
+    fun extractUri(context: Context, uri: Uri, size: Long, fileName: String, outDir: File, aesKeyHex: String? = null): ExtractResult {
         val fd = GtaDePakStream.openReadFd(context, uri)
         try {
-            return extractPakFd(fd, size, fileName, outDir)
+            return extractPakFd(fd, size, fileName, outDir, aesKeyHex)
         } finally {
             GtaDePakStream.closeFd(fd)
         }
     }
 
-    fun repackReplace(srcFd: Int, srcSize: Long, srcName: String, entryPath: String, replFd: Int, replSize: Long, outFd: Int): String {
+    fun repackReplace(srcFd: Int, srcSize: Long, srcName: String, entryPath: String, replFd: Int, replSize: Long, outFd: Int, aesKeyHex: String? = null): String {
         guard(NativeLib.OP_SAVE)
-        return NativeLib.engineRepackReplace(srcFd, srcSize, srcName, entryPath, replFd, replSize, outFd)
+        return NativeLib.engineRepackReplace(srcFd, srcSize, srcName, entryPath, replFd, replSize, outFd, aesKeyHex)
     }
 
-    fun repackAdd(srcFd: Int, srcSize: Long, srcName: String, entryPath: String, replFd: Int, replSize: Long, outFd: Int): String {
+    fun repackAdd(srcFd: Int, srcSize: Long, srcName: String, entryPath: String, replFd: Int, replSize: Long, outFd: Int, aesKeyHex: String? = null): String {
         guard(NativeLib.OP_SAVE)
-        return NativeLib.engineRepackAdd(srcFd, srcSize, srcName, entryPath, replFd, replSize, outFd)
+        return NativeLib.engineRepackAdd(srcFd, srcSize, srcName, entryPath, replFd, replSize, outFd, aesKeyHex)
     }
 
-    fun repackRemove(srcFd: Int, srcSize: Long, srcName: String, entryPath: String, outFd: Int): String {
+    fun repackRemove(srcFd: Int, srcSize: Long, srcName: String, entryPath: String, outFd: Int, aesKeyHex: String? = null): String {
         guard(NativeLib.OP_SAVE)
-        return NativeLib.engineRepackRemove(srcFd, srcSize, srcName, entryPath, outFd)
+        return NativeLib.engineRepackRemove(srcFd, srcSize, srcName, entryPath, outFd, aesKeyHex)
     }
 
     fun gameProfile(id: Int): JSONObject {
