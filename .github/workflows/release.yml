@@ -51,7 +51,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: app/src/main/cpp/openssl
-          key: openssl-3.0.16-ndk27.2.12479018-${{ runner.os }}
+          key: openssl-3.0.16-ndk27.2.12479018-arm64-api35-${{ runner.os }}
 
       - name: Build OpenSSL untuk Android
         if: steps.openssl-cache.outputs.cache-hit != 'true'
