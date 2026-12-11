@@ -1,0 +1,518 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Layar Mod GTA DE — Material 3 dark, sederhana, tombol besar.
+  3 tab (Beranda / Buka .pak / Mod Terpasang) diganti via visibility,
+  tanpa Fragment / Navigation component (sesuai template yang ada).
+  Warna memakai palet istana_* yang sudah ada di template.
+-->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@color/istana_bg"
+    android:orientation="vertical"
+    android:padding="16dp">
+
+    <TextView
+        android:id="@+id/tvGtaDeTitle"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:text="Mod GTA DE"
+        android:textColor="@color/istana_text"
+        android:textSize="24sp"
+        android:textStyle="bold" />
+
+    <TextView
+        android:id="@+id/tvMorpheWarning"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="4dp"
+        android:text="Game GTA DE bawaan TIDAK memuat folder paks/ sendiri. Mod .pak baru aktif bila game dipatch Morphe (&#8220;Load pak mods&#8221;). Aplikasi ini hanya meng-install file ke folder paks/."
+        android:textColor="@color/istana_secondary"
+        android:textSize="12sp" />
+
+    <!-- ============ BERANDA ============ -->
+    <LinearLayout
+        android:id="@+id/sectionHome"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_marginTop="12dp"
+        android:layout_weight="1"
+        android:orientation="vertical">
+
+        <LinearLayout
+            android:id="@+id/cardGta3"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginBottom="8dp"
+            android:background="@drawable/card_istana"
+            android:clickable="true"
+            android:focusable="true"
+            android:orientation="vertical"
+            android:padding="14dp">
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="GTA III — The Definitive Edition"
+                android:textColor="@color/istana_text"
+                android:textSize="16sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/tvGame3Status"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="2dp"
+                android:text="Status: memeriksa…"
+                android:textColor="@color/istana_secondary"
+                android:textSize="13sp" />
+
+            <TextView
+                android:id="@+id/tvGame3Version"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="Versi: —"
+                android:textColor="@color/istana_muted"
+                android:textSize="12sp" />
+
+            <TextView
+                android:id="@+id/tvGame3Mods"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="Mod terpasang: —"
+                android:textColor="@color/istana_muted"
+                android:textSize="12sp" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:id="@+id/cardGtaVc"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginBottom="8dp"
+            android:background="@drawable/card_istana"
+            android:clickable="true"
+            android:focusable="true"
+            android:orientation="vertical"
+            android:padding="14dp">
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="GTA Vice City — The Definitive Edition"
+                android:textColor="@color/istana_text"
+                android:textSize="16sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/tvGameVcStatus"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="2dp"
+                android:text="Status: memeriksa…"
+                android:textColor="@color/istana_secondary"
+                android:textSize="13sp" />
+
+            <TextView
+                android:id="@+id/tvGameVcVersion"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="Versi: —"
+                android:textColor="@color/istana_muted"
+                android:textSize="12sp" />
+
+            <TextView
+                android:id="@+id/tvGameVcMods"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="Mod terpasang: —"
+                android:textColor="@color/istana_muted"
+                android:textSize="12sp" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:id="@+id/cardGtaSa"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginBottom="8dp"
+            android:background="@drawable/card_istana"
+            android:clickable="true"
+            android:focusable="true"
+            android:orientation="vertical"
+            android:padding="14dp">
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="GTA San Andreas — The Definitive Edition"
+                android:textColor="@color/istana_text"
+                android:textSize="16sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/tvGameSaStatus"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="2dp"
+                android:text="Status: memeriksa…"
+                android:textColor="@color/istana_secondary"
+                android:textSize="13sp" />
+
+            <TextView
+                android:id="@+id/tvGameSaVersion"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="Versi: —"
+                android:textColor="@color/istana_muted"
+                android:textSize="12sp" />
+
+            <TextView
+                android:id="@+id/tvGameSaMods"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="Mod terpasang: —"
+                android:textColor="@color/istana_muted"
+                android:textSize="12sp" />
+        </LinearLayout>
+
+        <TextView
+            android:id="@+id/tvHomeHint"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:text="Ketuk kartu game untuk membuka detail &amp; mod terpasangnya. Nama file .pak bebas — contoh: mod lambo.pak."
+            android:textColor="@color/istana_muted"
+            android:textSize="12sp" />
+    </LinearLayout>
+
+    <!-- ============ BUKA .PAK ============ -->
+    <LinearLayout
+        android:id="@+id/sectionOpen"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_marginTop="12dp"
+        android:layout_weight="1"
+        android:orientation="vertical"
+        android:visibility="gone">
+
+        <Button
+            android:id="@+id/btnPickPakGta"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:backgroundTint="@color/istana_teal"
+            android:text="Pilih File .pak"
+            android:textColor="@android:color/white" />
+
+        <TextView
+            android:id="@+id/tvPakNameGta"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:text="Belum ada file .pak yang dipilih."
+            android:textColor="@color/istana_text"
+            android:textSize="14sp" />
+
+        <TextView
+            android:id="@+id/tvPakMetaGta"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:textColor="@color/istana_secondary"
+            android:textSize="12sp" />
+
+        <TextView
+            android:id="@+id/tvPakStatusGta"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:textColor="@color/istana_secondary"
+            android:textSize="13sp" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:orientation="horizontal">
+
+            <Button
+                android:id="@+id/btnListEntriesGta"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_marginEnd="8dp"
+                android:layout_weight="1"
+                android:backgroundTint="@color/istana_teal"
+                android:enabled="false"
+                android:text="Lihat Isi"
+                android:textColor="@android:color/white" />
+
+            <Button
+                android:id="@+id/btnExtractPakGta"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:backgroundTint="@color/istana_teal"
+                android:enabled="false"
+                android:text="Extract"
+                android:textColor="@android:color/white" />
+        </LinearLayout>
+
+        <EditText
+            android:id="@+id/etSearchPakGta"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:background="@drawable/card_istana"
+            android:hint="Cari file di dalam .pak…"
+            android:padding="10dp"
+            android:textColor="@color/istana_text"
+            android:textColorHint="@color/istana_muted"
+            android:textSize="14sp" />
+
+        <TextView
+            android:id="@+id/tvPakCountGta"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:textColor="@color/istana_muted"
+            android:textSize="12sp" />
+
+        <androidx.recyclerview.widget.RecyclerView
+            android:id="@+id/rvPakEntriesGta"
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_marginTop="4dp"
+            android:layout_weight="1" />
+
+        <ProgressBar
+            android:id="@+id/progressPakGta"
+            style="?android:attr/progressBarStyleHorizontal"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="6dp"
+            android:progressTint="@color/istana_teal"
+            android:visibility="gone" />
+
+        <TextView
+            android:id="@+id/tvProgressPakGta"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:textColor="@color/istana_secondary"
+            android:textSize="12sp" />
+
+        <!-- Panel Install -->
+        <LinearLayout
+            android:id="@+id/sectionInstall"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:background="@drawable/card_istana"
+            android:orientation="vertical"
+            android:padding="12dp">
+
+            <TextView
+                android:id="@+id/tvInstallGame"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="Install ke game: belum dipilih"
+                android:textColor="@color/istana_text"
+                android:textSize="14sp"
+                android:textStyle="bold" />
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:orientation="horizontal">
+
+                <Button
+                    android:id="@+id/btnGame3"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginEnd="4dp"
+                    android:layout_weight="1"
+                    android:backgroundTint="@color/istana_muted"
+                    android:text="GTA III"
+                    android:textColor="@android:color/white" />
+
+                <Button
+                    android:id="@+id/btnGameVc"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginEnd="4dp"
+                    android:layout_weight="1"
+                    android:backgroundTint="@color/istana_muted"
+                    android:text="GTA VC"
+                    android:textColor="@android:color/white" />
+
+                <Button
+                    android:id="@+id/btnGameSa"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:backgroundTint="@color/istana_muted"
+                    android:text="GTA SA"
+                    android:textColor="@android:color/white" />
+            </LinearLayout>
+
+            <TextView
+                android:id="@+id/tvDestFolderGta"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:text="Tujuan: —"
+                android:textColor="@color/istana_secondary"
+                android:textSize="12sp" />
+
+            <Button
+                android:id="@+id/btnGrantPaksGta"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="6dp"
+                android:backgroundTint="@color/istana_teal"
+                android:enabled="false"
+                android:text="Pilih Folder paks Game"
+                android:textColor="@android:color/white" />
+
+            <Button
+                android:id="@+id/btnInstallGta"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="6dp"
+                android:backgroundTint="@color/istana_teal"
+                android:enabled="false"
+                android:text="Install Mod"
+                android:textColor="@android:color/white" />
+
+            <ProgressBar
+                android:id="@+id/progressInstallGta"
+                style="?android:attr/progressBarStyleHorizontal"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="6dp"
+                android:progressTint="@color/istana_teal"
+                android:visibility="gone" />
+
+            <TextView
+                android:id="@+id/tvInstallStatusGta"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                android:textColor="@color/istana_secondary"
+                android:textSize="12sp" />
+
+            <TextView
+                android:id="@+id/tvBackupWarningGta"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                android:text="Backup dulu: install menimpa file .pak dengan nama yang sama. Simpan salinan mod aslinya di luar HP sebelum install."
+                android:textColor="@color/istana_muted"
+                android:textSize="12sp" />
+        </LinearLayout>
+    </LinearLayout>
+
+    <!-- ============ MOD TERPASANG ============ -->
+    <LinearLayout
+        android:id="@+id/sectionInstalled"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_marginTop="12dp"
+        android:layout_weight="1"
+        android:orientation="vertical"
+        android:visibility="gone">
+
+        <TextView
+            android:id="@+id/tvInstalledGameGta"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Mod terpasang: —"
+            android:textColor="@color/istana_text"
+            android:textSize="14sp"
+            android:textStyle="bold" />
+
+        <Button
+            android:id="@+id/btnRefreshInstalledGta"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:backgroundTint="@color/istana_teal"
+            android:text="Muat Ulang Daftar Mod"
+            android:textColor="@android:color/white" />
+
+        <TextView
+            android:id="@+id/tvInstalledEmptyGta"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:text="Belum ada mod terpasang / folder paks belum dipilih."
+            android:textColor="@color/istana_muted"
+            android:textSize="12sp" />
+
+        <ScrollView
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_marginTop="4dp"
+            android:layout_weight="1">
+
+            <LinearLayout
+                android:id="@+id/listInstalledGta"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical" />
+        </ScrollView>
+
+        <Button
+            android:id="@+id/btnPickBackupGta"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:backgroundTint="@color/istana_teal"
+            android:text="Pilih Folder Backup"
+            android:textColor="@android:color/white" />
+
+        <TextView
+            android:id="@+id/tvBackupFolderGta"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:text="Folder backup: belum dipilih"
+            android:textColor="@color/istana_muted"
+            android:textSize="12sp" />
+    </LinearLayout>
+
+    <!-- ============ BOTTOM NAV ============ -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="12dp"
+        android:orientation="horizontal">
+
+        <Button
+            android:id="@+id/btnTabHome"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_marginEnd="4dp"
+            android:layout_weight="1"
+            android:backgroundTint="@color/istana_teal"
+            android:text="Beranda"
+            android:textColor="@android:color/white" />
+
+        <Button
+            android:id="@+id/btnTabOpen"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_marginEnd="4dp"
+            android:layout_weight="1"
+            android:backgroundTint="@color/istana_muted"
+            android:text="Buka .pak"
+            android:textColor="@android:color/white" />
+
+        <Button
+            android:id="@+id/btnTabInstalled"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:backgroundTint="@color/istana_muted"
+            android:text="Mod Terpasang"
+            android:textColor="@android:color/white" />
+    </LinearLayout>
+
+</LinearLayout>

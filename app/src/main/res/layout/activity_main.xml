@@ -78,6 +78,15 @@
             android:text="Root: scan path library (Magisk / KernelSU)"
             android:textSize="13sp"
             android:textColor="@android:color/white" />
+
+        <Button
+            android:id="@+id/btnGtaDeMod"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:backgroundTint="@color/istana_teal"
+            android:text="Mod GTA DE (III / VC / SA) — Install .pak"
+            android:textColor="@android:color/white" />
     </LinearLayout>
 
     <!-- Aksi -->
