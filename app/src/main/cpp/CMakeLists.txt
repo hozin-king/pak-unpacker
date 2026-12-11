@@ -14,12 +14,17 @@ add_link_options(-Wl,-z,max-page-size=16384)
 add_compile_definitions(NO_OODLE NDEBUG)
 
 # Hardening (lihat DESIGN-GTA-DE.md bagian Hardening):
-# -O2: optimasi + syarat -D_FORTIFY_SOURCE=2.
+# -Os: optimasi untuk ukuran (dipilih ganti -O2 supaya APK lebih kecil).
+#   -Os memberi sebagian besar penghematan ukuran -Oz tapi tanpa risiko
+#   -Oz yang memperlambat loop panas (dekompresi zstd/zlib, SHA-1) pada
+#   file .pak besar — syarat utama aplikasi ini adalah buka file besar
+#   jangan lag/crash. -Os juga tetap memenuhi syarat -D_FORTIFY_SOURCE=2
+#   (butuh optimasi aktif; -O0 tidak memenuhi).
 # -fstack-protector-strong + -D_FORTIFY_SOURCE=2: proteksi stack/buffer.
 # -fvisibility=hidden: simbol internal tidak diekspor (hanya fungsi JNI).
 # -Wl,-z,relro,-z,now: RELRO penuh + binding awal (anti GOT overwrite).
 # -s: strip simbol/debug dari .so hasil link.
-add_compile_options(-O2 -fstack-protector-strong -D_FORTIFY_SOURCE=2
+add_compile_options(-Os -fstack-protector-strong -D_FORTIFY_SOURCE=2
     -fvisibility=hidden -fvisibility-inlines-hidden)
 add_link_options(-Wl,-z,relro,-z,now -s)
 
