@@ -32,9 +32,9 @@ class PakUnpackerApp : Application() {
             )
         }
         // Fail-fast di C++ (abort bila gagal — tidak kembali).
-        NativeLib.gtaDeGuardEnforce()
+        NativeLib.engineGuardEnforce()
         // Integritas dasar native lib dir.
-        val code = NativeLib.gtaDeVerifySoDir(applicationInfo.nativeLibraryDir)
+        val code = NativeLib.engineVerifySoDir(applicationInfo.nativeLibraryDir)
         if (code != 0) {
             throw RuntimeException("Integrity check failed")
         }

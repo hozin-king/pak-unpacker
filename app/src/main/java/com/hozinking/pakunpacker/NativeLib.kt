@@ -42,6 +42,30 @@ object NativeLib {
 
     @JvmStatic external fun engineVersion(): String
 
+    // === SINGLE ENGINE v1.3.0 (single_engine_jni.cpp) ===
+    // SATU-SATUNYA jalur .pak yang dipakai UI. Semua fungsi di bawah
+    // memakai SATU parser Epic/UE4.26 + SATU guard (Android 15+ /
+    // ARMv8+ / anti-emulator) di C++. Fungsi-fungsi lama di atas
+    // (listEntries/extractAll/gtaDe*) TETAP ADA sebagai BACKUP dan
+    // tidak dihapus — hanya tidak dipakai jalur Single Engine.
+    @JvmStatic external fun engineSingleVersion(): String
+    @JvmStatic external fun engineGuardEnforce()
+    @JvmStatic external fun engineGuardEnforceForOp(op: Int)
+    @JvmStatic external fun engineGuardCheck(): Int
+    @JvmStatic external fun engineVerifySoDir(nativeLibDir: String): Int
+    @JvmStatic external fun engineGameProfile(id: Int): String
+    @JvmStatic external fun engineCheckTargetPackage(packageName: String): String
+    @JvmStatic external fun engineValidatePakFd(fd: Int, size: Long, fileName: String): String
+    @JvmStatic external fun engineListPakFd(fd: Int, size: Long, fileName: String): String
+    @JvmStatic external fun engineExtractPakFd(fd: Int, size: Long, fileName: String, outDir: String): String
+    @JvmStatic external fun engineSha1Fd(fd: Int, size: Long): String
+    @JvmStatic external fun engineCopyFd(srcFd: Int, dstFd: Int, size: Long): String
+    @JvmStatic external fun engineSafeTargetName(raw: String): String
+    @JvmStatic external fun engineToggleName(name: String, enable: Boolean): String
+    @JvmStatic external fun engineRepackReplace(srcFd: Int, srcSize: Long, srcName: String, entryPath: String, replFd: Int, replSize: Long, outFd: Int): String
+    @JvmStatic external fun engineRepackAdd(srcFd: Int, srcSize: Long, srcName: String, entryPath: String, replFd: Int, replSize: Long, outFd: Int): String
+    @JvmStatic external fun engineRepackRemove(srcFd: Int, srcSize: Long, srcName: String, entryPath: String, outFd: Int): String
+
     // === GTA DE (gtade_jni.cpp) — JEMBATAN TIPIS SAJA ===
     // Semua logika ada di C++ (gtade_guard / gtade_games / gtade_pak).
     // Fungsi-fungsi ini hanya meneruskan parameter dan hasil JSON.
@@ -60,6 +84,18 @@ object NativeLib {
     @JvmStatic external fun gtaDeCopyFd(srcFd: Int, dstFd: Int, size: Long): String
     @JvmStatic external fun gtaDeSafeTargetName(raw: String): String
     @JvmStatic external fun gtaDeToggleName(name: String, enable: Boolean): String
+
+    // === REPACK / EDIT-SAVE .pak GTA DE (gtade_repack.cpp) ===
+    // Format Epic/UE4.26 (bukan PUBGM). JNI `repackAll` lama di
+    // pak_jni.cpp sengaja TIDAK di-wire ke sini — itu menulis footer
+    // PUBGM + SM4 dan SALAH untuk GTA DE.
+    // gtaDeRepackList: daftar isi .pak Epic (parser C++ sendiri).
+    // gtaDeRepackReplace/Add/Remove: tulis .pak baru ke outFd + verifikasi.
+    // Semua memanggil GuardEnforce() di C++ dulu (gagal = abort).
+    @JvmStatic external fun gtaDeRepackList(fd: Int, size: Long, fileName: String): String
+    @JvmStatic external fun gtaDeRepackReplace(srcFd: Int, srcSize: Long, srcName: String, entryPath: String, replFd: Int, replSize: Long, outFd: Int): String
+    @JvmStatic external fun gtaDeRepackAdd(srcFd: Int, srcSize: Long, srcName: String, entryPath: String, replFd: Int, replSize: Long, outFd: Int): String
+    @JvmStatic external fun gtaDeRepackRemove(srcFd: Int, srcSize: Long, srcName: String, entryPath: String, outFd: Int): String
 
     companion object {
         // Kode operasi guard — HARUS sama dengan GuardOp di gtade_guard.h.
