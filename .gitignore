@@ -10,6 +10,10 @@ app/build/
 # Jangan commit biner .a hasil build lokal.
 app/src/main/cpp/openssl/
 
+# Rust (repak) — artefak build cargo (target/ ~400 MB), dibangun ulang
+# oleh task Gradle buildRepakJni / CI. Jangan commit.
+app/src/main/rust/repak_jni/target/
+
 # macOS / Windows
 .DS_Store
 Thumbs.db
