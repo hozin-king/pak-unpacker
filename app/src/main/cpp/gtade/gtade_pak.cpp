@@ -226,7 +226,7 @@ int Sha1Fd(int fd, int64_t fileSize, char* outHex41) {
     std::string hex;
     if (!Sha1Range(fd, 0, fileSize, &hex)) return -1;
     if (hex.size() != 40) return -1;
-    memcpy(outHex, hex.c_str(), 41);
+    memcpy(outHex41, hex.c_str(), 41);
     return 0;
 }
 
