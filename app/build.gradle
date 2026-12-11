@@ -13,8 +13,8 @@ android {
         // lagi — fail-fast gate di C++ (gtade_guard.cpp) juga menolaknya.
         minSdk 35
         targetSdk 35
-        versionCode 10
-        versionName '1.4.0'
+        versionCode 11
+        versionName '1.5.0'
 
         ndk {
             // 64-bit only, minimal ARMv8 ke atas. 32-bit (armeabi-v7a)
@@ -67,8 +67,57 @@ android {
         }
     }
 
+    // .so Rust repak (librepak_jni.so) hasil cargo dipaketkan sebagai
+    // jniLibs dari buildDir (bukan dari source tree, supaya repo tetap
+    // bersih). Dibangun task buildRepakJni sebelum preBuild.
+    sourceSets {
+        main {
+            jniLibs.srcDirs += new File(buildDir, 'repakJni')
+        }
+    }
+
     ndkVersion '27.2.12479018'
 }
+
+// Rust (repak 0.2.3) — librepak_jni.so untuk arm64-v8a, dibangun cargo
+// + NDK clang. Bila cargo/NDK tidak ada (build lokal tanpa Rust),
+// task TIDAK menggagalkan build: APK tetap dibangun TANPA engine
+// repak (RepakEngine.isAvailable == false, alur folder nonaktif dan
+// UI memberitahu user). CI WAJIB memasang Rust (lihat release.yml).
+tasks.register('buildRepakJni', Exec) {
+    description = 'Build librepak_jni.so (repak Rust) untuk arm64-v8a'
+    group = 'build'
+    ignoreExitValue = true
+    workingDir 'src/main/rust/repak_jni'
+    doFirst {
+        def ndkDir = android.ndkDirectory
+        def cargoHome = System.getenv('CARGO_HOME') ?: "${System.getProperty('user.home')}/.cargo"
+        def rustupHome = System.getenv('RUSTUP_HOME') ?: "${System.getProperty('user.home')}/.rustup"
+        def clang = "${ndkDir}/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android35-clang"
+        environment 'CARGO_HOME', cargoHome
+        environment 'RUSTUP_HOME', rustupHome
+        environment 'CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER', clang
+        environment 'CC_aarch64_linux_android', clang
+        environment 'AR_aarch64_linux_android', "${ndkDir}/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-ar"
+        environment 'PATH', "${cargoHome}/bin:${System.getenv('PATH')}"
+        commandLine 'cargo', 'build', '--release', '--target', 'aarch64-linux-android'
+    }
+    doLast {
+        def so = file('src/main/rust/repak_jni/target/aarch64-linux-android/release/librepak_jni.so')
+        def outDir = new File(buildDir, 'repakJni/arm64-v8a')
+        if (so.exists()) {
+            outDir.mkdirs()
+            copy {
+                from so
+                into outDir
+            }
+            logger.lifecycle("buildRepakJni: librepak_jni.so OK (${so.length()} byte)")
+        } else {
+            logger.warn('buildRepakJni: librepak_jni.so TIDAK dihasilkan (cargo/NDK tidak ada?). APK tetap dibangun TANPA engine repak.')
+        }
+    }
+}
+tasks.named('preBuild') { dependsOn 'buildRepakJni' }
 
 dependencies {
     implementation 'androidx.core:core-ktx:1.13.1'
