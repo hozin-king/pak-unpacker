@@ -29,6 +29,9 @@
         <activity
             android:name=".gtade.GtaDeModActivity"
             android:exported="false" />
+        <activity
+            android:name=".gtade.KeyStoreActivity"
+            android:exported="false" />
     </application>
 
 </manifest>
