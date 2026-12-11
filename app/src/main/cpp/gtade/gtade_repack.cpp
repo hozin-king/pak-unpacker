@@ -1,17 +1,69 @@
 // gtade_repack.cpp — implementasi repack / edit-save .pak Epic (lihat gtade_repack.h).
 //
+// FORMAT YANG DIIMPLEMENTASIKAN (UE4.26, pak v8..v11) — diverifikasi
+// terhadap trumank/repak commit cf18345e (entry.rs, pak.rs, footer.rs):
+// - Footer (di ekor file): GUID 16 byte (v7+) + bEncryptedIndex 1 byte
+//   (v4+) + magic 0x5A6F12E1 + versi u32 (VERSI MAJOR: 8 untuk V8A
+//   maupun V8B, 11 untuk V11) + indexOffset i64 + indexSize i64 +
+//   indexHash (SHA-1, 20 byte) + [v9: frozen 1 byte] + [v8A: 4 x 32
+//   byte nama metode; v8B+: 5 x 32 byte]. V8A vs V8B dibedakan dari
+//   UKURAN footer (189 vs 221 byte), bukan dari field versi.
+//   Footer WAJIB berakhir tepat di EOF (cek ini menolak magic palsu
+//   yang kebetulan muncul di data index).
+// - Record entri STANDAR (v2..v11): offset i64, compressed i64,
+//   uncompressed i64, compression index (v8A: 1 byte u8; selain itu
+//   SATU u32; nilai tersimpan = slot+1, 0 = None), timestamp i64
+//   HANYA v1/v2, hash SHA-1 20 byte, [v3+ DAN terkompresi: u32 jumlah
+//   blok + blok (i64 start, i64 end)], flags u8 (bit 0 = terenkripsi,
+//   bit 1 = delete) [v3+], compression block size u32 [v3+].
+//   TIDAK ADA guid per-entri (guid 16 byte hanya ada di footer).
+//   Blok v5+ relatif terhadap offset entri (blok pertama mulai dari
+//   ukuran header); blok v3/v4 absolut. Offset entri menunjuk ke
+//   HEADER entri di bagian data (bukan ke data mentah); data mulai
+//   di offset + ukuran header standar.
+// - Index v<=9 (FLAT): FString mount + u32 jumlah entri + per entri
+//   (FString path + record standar). TIDAK ADA directory tree.
+// - Index v10/v11: FString mount + u32 jumlah entri + u64 path hash
+//   seed + [u32 ada-PHI + (offset i64, size i64, hash 20)] +
+//   [u32 ada-FDI + (offset i64, size i64, hash 20)] + u32 ukuran blob
+//   entri ter-encode + blob + u32 jumlah entri non-encode + record
+//   standar. Blob PHI/FDI berada DI LUAR region index utama (setelah
+//   index, sebelum footer) dan punya hash SHA-1 sendiri. Path berasal
+//   dari FDI (nama dir tanpa "/" awal + nama file). Entri ter-encode
+//   TIDAK punya hash SHA-1 per-entri dan TIDAK punya flag delete.
+// - Entri ter-encode (v10+): u32 flags — bit 0-5 kode ukuran blok
+//   (0x3F = baca u32 penuh, selain itu kode<<11), bit 6-21 jumlah blok
+//   (16 bit), bit 22 terenkripsi, bit 23-28 slot kompresi+1 (6 bit),
+//   bit 29 ukuran-terkompresi-muat-u32, bit 30 ukuran-asli-muat-u32,
+//   bit 31 offset-muat-u32; lalu offset / uncompressed / compressed
+//   sebagai u32 atau u64 sesuai flag (compressed dihilangkan bila
+//   tanpa kompresi, = uncompressed); blok dibangun dari offset_base
+//   = ukuran serialisasi standar entri itu.
+// - Path hash (penulisan v10/v11): FNV-1a 64 atas path lowercase
+//   yang di-encode UTF-16LE, hash awal = 0xcbf29ce484222325 + seed,
+//   prima 0x100000001b3. Writer menulis PHI DAN FDI (seperti repak).
+// - Oodle: TIDAK didukung dekompresi di HP ini (library Oodle milik
+//   RAD Game Tools, proprietary; tidak ada reimplementasi open-source
+//   yang layak dibundel; repak sendiri memuatnya dinamis dari
+//   distribusi resmi Epic). Entri Oodle tetap TERDAFTAR dan payload-nya
+//   disalin verbatim saat repack, tapi EXTRACT entri Oodle ditolak
+//   dengan pesan jelas — TIDAK PERNAH disimpan diam-diam sebagai None.
+// - Index terenkripsi (AES-256 ECB, 16 byte/blok): didukung BACA
+//   dengan kunci yang diberikan pemanggil; kunci terbukti benar bila
+//   SHA-1 index (plaintext ATAU ciphertext — kedua konvensi dicoba)
+//   cocok dengan footer DAN index berhasil di-parse. Output repack
+//   SELALU ditulis tanpa enkripsi.
+//
 // PERINGATAN KEJUJURAN (baca sebelum memakai di game):
-// Implementasi ini mengikuti tata letak FPakEntry / FPakInfo /
-// FPakDirectory UE4.26 (pak versi 3..8) seperti yang dipakai
-// UnrealPak. Kode ini BELUM di-build / diuji terhadap .pak GTA DE
-// asli (sesuai batasan tugas ini). Sebelum .pak hasil repack dipakai
-// di game, WAJIB diverifikasi dulu dengan UnrealPak di PC terhadap
-// .pak GTA DE asli (lihat DESIGN-GTA-DE.md §8): buka .pak hasil
-// dengan UnrealPak, pastikan daftar isinya sama dan file pengganti
-// terbaca. Jangan distribusikan .pak hasil repack sebelum verifikasi
-// itu lolos. Fungsi di sini memverifikasi konsistensi internal
-// (parse ulang + SHA-1), tapi itu TIDAK menggantikan verifikasi
-// terhadap game/UnrealPak yang sebenarnya.
+// Kode ini BELUM di-build / diuji terhadap .pak GTA DE asli (sesuai
+// batasan tugas ini). Sebelum .pak hasil repack dipakai di game, WAJIB
+// diverifikasi dulu dengan UnrealPak di PC terhadap .pak GTA DE asli
+// (lihat DESIGN-GTA-DE.md §8): buka .pak hasil dengan UnrealPak,
+// pastikan daftar isinya sama dan file pengganti terbaca. Jangan
+// distribusikan .pak hasil repack sebelum verifikasi itu lolos.
+// Fungsi di sini memverifikasi konsistensi internal (parse ulang +
+// SHA-1), tapi itu TIDAK menggantikan verifikasi terhadap
+// game/UnrealPak yang sebenarnya.
 #include "gtade_repack.h"
 
 #include <openssl/evp.h>
@@ -19,6 +71,7 @@
 #include "zstd.h"
 
 #include <algorithm>
+#include <cctype>
 #include <cerrno>
 #include <cstdio>
 #include <cstring>
@@ -86,6 +139,50 @@ std::string HexOf(const unsigned char* digest, size_t len) {
         out += kHex[digest[i] & 0xF];
     }
     return out;
+}
+
+// Parse string hex (64 karakter = kunci AES-256) jadi 32 byte.
+// false bila format salah.
+bool HexToBytes32(const char* hex, unsigned char out32[32]) {
+    if (!hex) return false;
+    const size_t n = strlen(hex);
+    if (n != 64) return false;
+    auto nibble = [](char c) -> int {
+        if (c >= '0' && c <= '9') return c - '0';
+        if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+        if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+        return -1;
+    };
+    for (int i = 0; i < 32; ++i) {
+        const int hi = nibble(hex[i * 2]);
+        const int lo = nibble(hex[i * 2 + 1]);
+        if (hi < 0 || lo < 0) return false;
+        out32[i] = (unsigned char)((hi << 4) | lo);
+    }
+    return true;
+}
+
+// Dekripsi AES-256 ECB in-place (tanpa padding; panjang harus
+// kelipatan 16). Dipakai untuk index .pak terenkripsi UE (repak
+// memakai ECB per blok 16 byte yang sama). false bila gagal.
+bool Aes256EcbDecryptInPlace(unsigned char* data, size_t len,
+                            const unsigned char key32[32]) {
+    if (!data || len == 0 || (len % 16) != 0 || !key32) return false;
+    EVP_CIPHER_CTX* ctx = EVP_CIPHER_CTX_new();
+    if (!ctx) return false;
+    bool ok = false;
+    int outLen = 0;
+    if (EVP_DecryptInit_ex(ctx, EVP_aes_256_ecb(), nullptr, key32, nullptr) == 1 &&
+        EVP_CIPHER_CTX_set_padding(ctx, 0) == 1 &&
+        EVP_DecryptUpdate(ctx, data, &outLen, data, (int)len) == 1 &&
+        outLen == (int)len) {
+        int finalLen = 0;
+        if (EVP_DecryptFinal_ex(ctx, data + outLen, &finalLen) == 1 && finalLen == 0) {
+            ok = true;
+        }
+    }
+    EVP_CIPHER_CTX_free(ctx);
+    return ok;
 }
 
 int WriteJson(char* out, size_t outSize, const std::string& json) {
@@ -223,38 +320,109 @@ std::string NormalizePakPath(const std::string& raw) {
     return p;
 }
 
+// Bandingkan dua path .pak dengan mengabaikan SATU "/" di awal —
+// path v10/v11 dari FDI tidak berawalan "/", path input user selalu
+// dinormalisasi berawalan "/". Keduanya menunjuk file yang sama.
+// (Dideklarasi di depan karena dipakai VerifyOutput; definisi ada di
+// bagian operasi di bawah.)
+std::string StripOneLeadingSlash(const std::string& s);
+bool SamePakPath(const std::string& a, const std::string& b);
+
+// ---------- FNV-1a 64 path hash (penulisan index v10/v11, seperti repak) ----------
+
+// Encode string UTF-8 ke UTF-16LE (lowercase ASCII dulu), lalu FNV-1a 64.
+uint64_t Fnv64Path(const std::string& path, uint64_t seed) {
+    uint64_t hash = 0xcbf29ce484222325ULL + seed;
+    const uint64_t kPrime = 0x100000001b3ULL;
+    auto feedByte = [&](unsigned char b) {
+        hash ^= (uint64_t)b;
+        hash *= kPrime;
+    };
+    auto feedU16 = [&](uint32_t cp) {
+        // Lowercase ASCII saja (path .pak praktis selalu ASCII).
+        if (cp >= 'A' && cp <= 'Z') cp += 32;
+        if (cp < 0x10000) {
+            feedByte((unsigned char)(cp & 0xFF));
+            feedByte((unsigned char)((cp >> 8) & 0xFF));
+        } else {
+            cp -= 0x10000;
+            const uint32_t hi = 0xD800 + (cp >> 10);
+            const uint32_t lo = 0xDC00 + (cp & 0x3FF);
+            feedByte((unsigned char)(hi & 0xFF));
+            feedByte((unsigned char)((hi >> 8) & 0xFF));
+            feedByte((unsigned char)(lo & 0xFF));
+            feedByte((unsigned char)((lo >> 8) & 0xFF));
+        }
+    };
+    // Decode UTF-8 per code point (byte mentah bila tidak valid).
+    size_t i = 0;
+    while (i < path.size()) {
+        const unsigned char c = (unsigned char)path[i];
+        if (c < 0x80) {
+            feedU16(c);
+            ++i;
+        } else if ((c & 0xE0) == 0xC0 && i + 1 < path.size()) {
+            feedU16(((uint32_t)(c & 0x1F) << 6) | (uint32_t)((unsigned char)path[i + 1] & 0x3F));
+            i += 2;
+        } else if ((c & 0xF0) == 0xE0 && i + 2 < path.size()) {
+            feedU16(((uint32_t)(c & 0x0F) << 12) |
+                    ((uint32_t)((unsigned char)path[i + 1] & 0x3F) << 6) |
+                    (uint32_t)((unsigned char)path[i + 2] & 0x3F));
+            i += 3;
+        } else if ((c & 0xF8) == 0xF0 && i + 3 < path.size()) {
+            feedU16(((uint32_t)(c & 0x07) << 18) |
+                    ((uint32_t)((unsigned char)path[i + 1] & 0x3F) << 12) |
+                    ((uint32_t)((unsigned char)path[i + 2] & 0x3F) << 6) |
+                    (uint32_t)((unsigned char)path[i + 3] & 0x3F));
+            i += 4;
+        } else {
+            feedU16(c);
+            ++i;
+        }
+    }
+    return hash;
+}
+
 // ---------- struktur index Epic ----------
 
 struct EpicEntry {
-    std::string path;  // path lengkap (direktori + nama file)
-    int64_t offset = 0;
-    int64_t size = 0;            // ukuran terkompresi
+    std::string path;  // path lengkap seperti tersimpan di index sumber
+    int64_t offset = 0;        // posisi HEADER entri di bagian data file
+    int64_t size = 0;          // ukuran data TERKOMPRESI (tanpa header)
     int64_t uncompressedSize = 0;
-    uint32_t methodIndex = 0;    // versi>=8: FName index
-    uint32_t methodNumber = 0;   // versi>=8: FName number (selalu 0)
-    uint32_t legacyMethod = 0;   // versi<8
+    // Nilai metode tersimpan: 0 = None, selain itu slot+1 (v8A: 1 byte,
+    // selain itu u32). BUKAN nomor FName.
+    uint32_t storedMethod = 0;
     unsigned char hash[20] = {0};
-    unsigned char guid[16] = {0};
-    std::vector<std::pair<int64_t, int64_t>> blocks;  // start/end relatif (versi>=5)
-    uint8_t flags = 0;           // bit 0 = terenkripsi, bit 1 = delete record
-    uint32_t blockSize = 0;      // versi>=5
+    bool hasHash = false;      // false = entri ter-encode v10+ (tanpa hash)
+    bool isEncoded = false;    // true = dibaca dari format ter-encode v10+
+    // Blok (start/end) SEPERTI TERSIMPAN: relatif thd offset entri (v5+),
+    // absolut (v3/v4). Untuk v8..v11 selalu relatif, blok pertama mulai
+    // dari ukuran header standar.
+    std::vector<std::pair<int64_t, int64_t>> blocks;
+    uint8_t flags = 0;         // bit 0 = terenkripsi, bit 1 = delete record
+    uint32_t blockSize = 0;
 };
 
+// Tree direktori — HANYA warisan format lama (v<=9 TIDAK memakai tree,
+// index v<=9 itu FLAT). Struktur + helper di bawah dipertahankan supaya
+// tidak ada fungsi yang dihapus, tapi parser/writer baru TIDAK memakainya.
 struct EpicDir {
-    std::map<std::string, int32_t> files;  // nama file -> index entri
-    std::map<std::string, EpicDir> subdirs;  // nama direktori -> subdir
+    std::map<std::string, int32_t> files;
+    std::map<std::string, EpicDir> subdirs;
 };
 
 struct EpicPak {
-    int version = 0;
+    int version = 0;           // versi major (8, 9, 10, 11)
+    bool isV8A = false;        // true bila footer 189 byte (4 slot metode)
     std::string mountPoint;
     std::vector<EpicEntry> entries;
-    std::vector<std::string> methods;  // 5 slot footer (bisa kosong)
-    std::vector<unsigned char> methodsBlock;  // 5 x 32 byte verbatim dari footer sumber
+    std::vector<std::string> methods;  // nama metode per slot footer
+    std::vector<unsigned char> methodsBlock;  // 4x32 (v8A) / 5x32 byte verbatim
     unsigned char guid[16] = {0};
     int64_t indexOffset = 0;
     int64_t indexSize = 0;
-    EpicDir root;
+    uint64_t pathHashSeed = 0;  // v10/v11 saja
 };
 
 // ---------- parser ----------
@@ -332,22 +500,41 @@ void WriteFString(std::vector<unsigned char>* out, const std::string& s) {
     out->push_back(0);
 }
 
-bool ParseEntry(Cursor* c, int version, EpicEntry* e) {
+// Ukuran serialisasi standar satu record entri (repak
+// Entry::get_serialized_size): dipakai untuk posisi data (offset +
+// ukuran ini) dan untuk offset_base entri ter-encode.
+uint64_t StandardEntrySize(int version, bool isV8A, bool compressed,
+                           uint32_t blockCount) {
+    uint64_t size = 0;
+    size += 8;  // offset
+    size += 8;  // compressed
+    size += 8;  // uncompressed
+    size += isV8A ? 1 : 4;  // compression index (u8 v8A, u32 lainnya)
+    // Timestamp hanya v1/v2 — tidak didukung (versi didukung 8..11).
+    (void)version;
+    size += 20;  // hash SHA-1
+    if (compressed) size += 4 + (uint64_t)16 * blockCount;  // daftar blok
+    size += 1;  // flags
+    size += 4;  // compression block size (v3+)
+    return size;
+}
+
+// Parse record entri STANDAR (repak Entry::read): offset, compressed,
+// uncompressed, compression index (SATU u8/u32, nilai = slot+1,
+// 0=None), hash 20 byte, [v3+ DAN terkompresi: daftar blok], flags
+// u8 [v3+], block size u32 [v3+]. TIDAK ADA guid per-entri.
+bool ParseEntryStandard(Cursor* c, int version, bool isV8A, EpicEntry* e) {
     e->offset = c->I64();
     e->size = c->I64();
     e->uncompressedSize = c->I64();
     if (!c->ok) return false;
-    if (version >= 8) {
-        e->methodIndex = c->U32();
-        e->methodNumber = c->U32();
-    } else {
-        e->legacyMethod = c->U32();
-    }
+    e->storedMethod = isV8A ? (uint32_t)c->U8() : c->U32();
+    if (!c->ok) return false;
     if (!c->Bytes(e->hash, 20)) return false;
-    if (version >= 7) {
-        if (!c->Bytes(e->guid, 16)) return false;
-    }
-    if (version >= 3) {
+    e->hasHash = true;
+    e->isEncoded = false;
+    const bool compressed = (e->storedMethod != 0);
+    if (version >= 3 && compressed) {
         const int32_t blockCount = c->I32();
         if (!c->ok || blockCount < 0 || blockCount > 100000) return false;
         e->blocks.clear();
@@ -358,9 +545,9 @@ bool ParseEntry(Cursor* c, int version, EpicEntry* e) {
             if (end < start) return false;
             e->blocks.push_back(std::make_pair(start, end));
         }
-        e->flags = c->U8();
     }
-    if (version >= 5) {
+    if (version >= 3) {
+        e->flags = c->U8();
         e->blockSize = c->U32();
     }
     if (!c->ok) return false;
@@ -368,28 +555,154 @@ bool ParseEntry(Cursor* c, int version, EpicEntry* e) {
     return true;
 }
 
-void WriteEntry(std::vector<unsigned char>* out, int version, const EpicEntry& e) {
-    AppendI64(out, e.offset);
+// Tulis record entri STANDAR (repak Entry::write). indexLocation=true:
+// field offset = offset asli (untuk index); false: offset = 0 (untuk
+// header di bagian data, seperti repak EntryLocation::Data).
+void WriteEntryStandard(std::vector<unsigned char>* out, int version,
+                        bool isV8A, const EpicEntry& e, bool indexLocation) {
+    (void)version;
+    AppendI64(out, indexLocation ? e.offset : 0);
     AppendI64(out, e.size);
     AppendI64(out, e.uncompressedSize);
-    if (version >= 8) {
-        AppendU32(out, e.methodIndex);
-        AppendU32(out, e.methodNumber);
+    if (isV8A) {
+        out->push_back((unsigned char)(e.storedMethod & 0xFF));
     } else {
-        AppendU32(out, e.legacyMethod);
+        AppendU32(out, e.storedMethod);
     }
-    AppendBytes(out, e.hash, 20);
-    if (version >= 7) AppendBytes(out, e.guid, 16);
-    if (version >= 3) {
+    if (e.hasHash) {
+        AppendBytes(out, e.hash, 20);
+    } else {
+        // Entri asal ter-encode tidak punya hash — tulis 20 byte nol
+        // (UE menganggap hash nol = tidak ada hash untuk diverifikasi).
+        const unsigned char zero[20] = {0};
+        AppendBytes(out, zero, 20);
+    }
+    const bool compressed = (e.storedMethod != 0);
+    if (compressed) {
         AppendI32(out, (int32_t)e.blocks.size());
         for (const auto& b : e.blocks) {
             AppendI64(out, b.first);
             AppendI64(out, b.second);
         }
-        out->push_back(e.flags);
     }
-    if (version >= 5) AppendU32(out, e.blockSize);
+    out->push_back(e.flags);
+    AppendU32(out, e.blockSize);
 }
+
+// Parse record entri TER-ENCODE v10+ (repak Entry::read_encoded).
+// Cursor menunjuk ke blob entri ter-encode (bukan index utama).
+bool ParseEntryEncoded(Cursor* c, int version, bool isV8A, EpicEntry* e) {
+    const uint32_t bits = c->U32();
+    if (!c->ok) return false;
+    const uint32_t comp = (bits >> 23) & 0x3f;  // slot+1, 0 = None
+    const bool encrypted = (bits & (1u << 22)) != 0;
+    const uint32_t blockCount = (bits >> 6) & 0xffff;
+    uint32_t blockSize = bits & 0x3f;
+    if (blockSize == 0x3f) {
+        blockSize = c->U32();
+        if (!c->ok) return false;
+    } else {
+        blockSize <<= 11;
+    }
+    auto varInt = [&](uint32_t bit, uint64_t* out) -> bool {
+        if ((bits & (1u << bit)) != 0) {
+            *out = c->U32();
+        } else {
+            *out = c->U64();
+        }
+        return c->ok;
+    };
+    uint64_t offset = 0, uncompressed = 0, compressed = 0;
+    if (!varInt(31, &offset)) return false;
+    if (!varInt(30, &uncompressed)) return false;
+    if (comp == 0) {
+        compressed = uncompressed;
+    } else {
+        if (!varInt(29, &compressed)) return false;
+    }
+    e->offset = (int64_t)offset;
+    e->size = (int64_t)compressed;
+    e->uncompressedSize = (int64_t)uncompressed;
+    e->storedMethod = comp;
+    e->blockSize = blockSize;
+    e->flags = encrypted ? 1 : 0;
+    e->hasHash = false;  // entri ter-encode TIDAK membawa hash
+    e->isEncoded = true;
+    memset(e->hash, 0, 20);
+    const uint64_t offsetBase = StandardEntrySize(
+        version, isV8A, comp != 0, blockCount);
+    e->blocks.clear();
+    if (blockCount == 1 && !encrypted) {
+        e->blocks.push_back(std::make_pair(
+            (int64_t)offsetBase, (int64_t)(offsetBase + compressed)));
+    } else if (blockCount > 0) {
+        uint64_t index = offsetBase;
+        for (uint32_t i = 0; i < blockCount; ++i) {
+            uint64_t blockSizeI = c->U32();
+            if (!c->ok) return false;
+            e->blocks.push_back(std::make_pair(
+                (int64_t)index, (int64_t)(index + blockSizeI)));
+            if (encrypted) {
+                // Blok terenkripsi disejajarkan ke 16 byte (AES).
+                blockSizeI = (blockSizeI + 15) & ~15ULL;
+            }
+            index += blockSizeI;
+        }
+    }
+    if (e->offset < 0 || e->size < 0 || e->uncompressedSize < 0) return false;
+    return c->ok;
+}
+
+// Tulis record entri TER-ENCODE v10+ (repak Entry::write_encoded).
+// false bila entri tidak bisa di-encode (jumlah blok >= 0x10000 atau
+// terkompresi tanpa daftar blok) — pemanggil harus menaruh entri itu
+// di daftar non-encode.
+bool WriteEntryEncoded(std::vector<unsigned char>* out, const EpicEntry& e) {
+    const uint32_t blockCount = (e.storedMethod != 0)
+        ? (uint32_t)e.blocks.size() : 0;
+    if (blockCount >= 0x10000) return false;
+    if (e.storedMethod != 0 && e.blocks.empty()) return false;
+    uint32_t blockSizeCode = (e.blockSize >> 11) & 0x3f;
+    if ((blockSizeCode << 11) != e.blockSize) blockSizeCode = 0x3f;
+    const bool offsetFits32 = (uint64_t)e.offset <= 0xFFFFFFFFULL;
+    const bool uncompFits32 = (uint64_t)e.uncompressedSize <= 0xFFFFFFFFULL;
+    const bool compFits32 = (uint64_t)e.size <= 0xFFFFFFFFULL;
+    const uint32_t flags =
+        blockSizeCode |
+        (blockCount << 6) |
+        ((e.flags & 0x01) ? (1u << 22) : 0) |
+        ((e.storedMethod & 0x3f) << 23) |
+        (compFits32 ? (1u << 29) : 0) |
+        (uncompFits32 ? (1u << 30) : 0) |
+        (offsetFits32 ? (1u << 31) : 0);
+    AppendU32(out, flags);
+    if (blockSizeCode == 0x3f) AppendU32(out, e.blockSize);
+    if (offsetFits32) {
+        AppendU32(out, (uint32_t)e.offset);
+    } else {
+        AppendU64(out, (uint64_t)e.offset);
+    }
+    if (uncompFits32) {
+        AppendU32(out, (uint32_t)e.uncompressedSize);
+    } else {
+        AppendU64(out, (uint64_t)e.uncompressedSize);
+    }
+    if (e.storedMethod != 0) {
+        if (compFits32) {
+            AppendU32(out, (uint32_t)e.size);
+        } else {
+            AppendU64(out, (uint64_t)e.size);
+        }
+        if (e.blocks.size() > 1 || (e.flags & 0x01)) {
+            for (const auto& b : e.blocks) {
+                AppendU32(out, (uint32_t)(b.second - b.first));
+            }
+        }
+    }
+    return true;
+}
+
+// ---------- tree direktori (WARISAN, tidak dipakai parser/writer baru) ----------
 
 bool ParseDir(Cursor* c, EpicDir* dir, int depth) {
     if (depth > kMaxDirDepth) return false;
@@ -472,17 +785,22 @@ bool InsertPath(EpicDir* root, const std::string& fullPath, int32_t index) {
 // ---------- footer ----------
 
 struct StdFooter {
-    int version = 0;
+    int version = 0;           // versi major (8, 9, 10, 11)
+    bool isV8A = false;        // footer 189 byte -> 4 slot metode
     int64_t indexOffset = 0;
     int64_t indexSize = 0;
     std::string indexHashHex;
     bool indexEncrypted = false;
     unsigned char guid[16] = {0};
-    std::vector<unsigned char> methodsBlock;  // 5 x 32 byte verbatim (versi>=8)
-    std::vector<std::string> methods;         // nama metode (tanpa NUL)
+    std::vector<unsigned char> methodsBlock;  // 4x32 (v8A) / 5x32 byte verbatim
+    std::vector<std::string> methods;         // nama metode per slot
 };
 
-// Cari magic Epic di tail, parse footer (sama seperti gtade_pak.cpp).
+// Cari magic Epic di tail, parse footer. Footer WAJIB berakhir tepat
+// di EOF (cek panjang footer dari posisi magic sampai akhir tail) —
+// ini menolak magic palsu yang kebetulan ada di data index.
+// V8A vs V8B dibedakan dari ukuran footer: 189 byte (4 slot) vs 221
+// byte (5 slot). V9 punya 1 byte frozen setelah indexHash (222 byte).
 bool ParseStdFooter(const unsigned char* tail, size_t tailSize, StdFooter* out) {
     static const unsigned char kMagic[4] = {0xE1, 0x12, 0x6F, 0x5A};
     for (size_t i = 0; i + 4 <= tailSize; ++i) {
@@ -494,18 +812,41 @@ bool ParseStdFooter(const unsigned char* tail, size_t tailSize, StdFooter* out) 
         memcpy(f.guid, tail + i - 17, 16);
         f.indexEncrypted = (tail[i - 1] == 1);
         f.version = (int)ReadU32Le(p); p += 4;
+        if (f.version < 1 || f.version > 99) continue;
         f.indexOffset = ReadI64Le(p); p += 8;
         f.indexSize = ReadI64Le(p); p += 8;
         f.indexHashHex = HexOf(p, 20); p += 20;
+        // Ukuran footer dari posisi magic sampai EOF (tail berakhir di EOF).
+        const size_t footerSize = (tailSize - i) + 17;
+        if (f.version == 9) {
+            if (footerSize != 222) continue;
+            p += 1;  // byte frozen
+        } else if (f.version == 8) {
+            if (footerSize == 189) {
+                f.isV8A = true;
+            } else if (footerSize == 221) {
+                f.isV8A = false;
+            } else {
+                continue;
+            }
+        } else {
+            // v10/v11: 221 byte; versi lain: terima bila ukuran masuk akal
+            // (footer minimal = 17 + 4 + 4 + 8 + 8 + 20 = 61 byte).
+            if (footerSize < 61) continue;
+        }
+        const int slotCount = (f.version == 8 && f.isV8A) ? 4 : 5;
         if (f.version >= 8) {
-            if ((size_t)(p - tail) + 160 > tailSize) continue;
-            f.methodsBlock.assign(p, p + 160);
-            for (int m = 0; m < 5; ++m) {
+            if ((size_t)(p - tail) + (size_t)slotCount * 32 > tailSize) continue;
+            f.methodsBlock.assign(p, p + slotCount * 32);
+            for (int m = 0; m < slotCount; ++m) {
                 std::string s((const char*)p + m * 32, 32);
                 while (!s.empty() && (s.back() == '\0' || s.back() == ' ')) s.pop_back();
                 f.methods.push_back(s);
             }
+            p += slotCount * 32;
         }
+        // Footer harus berakhir TEPAT di EOF.
+        if ((size_t)(p - tail) != tailSize) continue;
         *out = f;
         return true;
     }
@@ -513,8 +854,12 @@ bool ParseStdFooter(const unsigned char* tail, size_t tailSize, StdFooter* out) 
 }
 
 // Muat + parse index Epic lengkap dari fd. Mengisi pak + error (bila gagal).
+// aesKey32 = kunci AES-256 (32 byte) untuk index terenkripsi, atau nullptr.
+// outNeedsKey diisi true bila index terenkripsi dan kunci tidak diberikan.
 bool LoadEpicPak(int fd, int64_t fileSize, const char* fileName,
-                 EpicPak* pak, std::string* error) {
+                 const unsigned char* aesKey32,
+                 EpicPak* pak, std::string* error, bool* outNeedsKey) {
+    if (outNeedsKey) *outNeedsKey = false;
     if (fd < 0 || !fileName || fileSize <= 0) {
         *error = "File .pak tidak bisa dibuka.";
         return false;
@@ -537,14 +882,16 @@ bool LoadEpicPak(int fd, int64_t fileSize, const char* fileName,
     }
     if (footer.version < kRepackMinVersion || footer.version > kRepackMaxVersion) {
         *error = "Versi pak " + std::to_string(footer.version) +
-                 " tidak didukung repack (didukung versi " +
+                 " tidak didukung (didukung versi " +
                  std::to_string(kRepackMinVersion) + ".." +
-                 std::to_string(kRepackMaxVersion) + "). GTA DE memakai versi 8.";
+                 std::to_string(kRepackMaxVersion) + "). GTA DE (UE 4.26) memakai pak v11.";
         return false;
     }
-    if (footer.indexEncrypted) {
-        *error = "Index .pak terenkripsi — repack tidak bisa tanpa kunci. "
-                 "Buktikan dulu kunci AES-256 di layar Unpack utama.";
+    if (footer.indexEncrypted && !aesKey32) {
+        if (outNeedsKey) *outNeedsKey = true;
+        *error = "Index .pak terenkripsi (AES) — buka pak ini dengan kunci AES-256. "
+                 "Kunci bisa dimasukkan di layar ini; bila kunci pernah terbukti benar, "
+                 "aplikasi menyimpannya otomatis dan memakainya lagi.";
         return false;
     }
     if (footer.indexOffset < 0 || footer.indexSize <= 0 ||
@@ -556,21 +903,50 @@ bool LoadEpicPak(int fd, int64_t fileSize, const char* fileName,
         *error = "Index pak terlalu besar (> 64 MB). File ditolak.";
         return false;
     }
-    // SHA-1 index vs footer.
-    std::string indexSha1;
-    if (!Sha1RangeFd(fd, footer.indexOffset, footer.indexSize, &indexSha1)) {
-        *error = "Tidak bisa membaca index pak.";
-        return false;
-    }
-    if (indexSha1 != footer.indexHashHex) {
-        *error = "SHA-1 index tidak cocok dengan footer — index corrupt. File ditolak.";
-        return false;
-    }
+    // Baca index. Bila terenkripsi: dekripsi dulu (AES-256 ECB),
+    // lalu cek SHA-1 — footer menyimpan hash index PLAINTEXT atau
+    // CIPHERTEXT tergantung tool pembuat pak, jadi kedua konvensi
+    // dicoba; salah satunya harus cocok.
     std::vector<unsigned char> index((size_t)footer.indexSize);
     if (PreadFull(fd, index.data(), (size_t)footer.indexSize, footer.indexOffset) !=
         (ssize_t)footer.indexSize) {
         *error = "Tidak bisa membaca index pak.";
         return false;
+    }
+    bool indexWasEncrypted = false;
+    if (footer.indexEncrypted) {
+        indexWasEncrypted = true;
+        std::string cipherSha1;
+        const bool cipherMatches =
+            Sha1Bytes(index.data(), index.size(), &cipherSha1) &&
+            cipherSha1 == footer.indexHashHex;
+        if (index.size() % 16 != 0) {
+            *error = "Index terenkripsi ukurannya bukan kelipatan 16 byte. File corrupt.";
+            return false;
+        }
+        if (!Aes256EcbDecryptInPlace(index.data(), index.size(), aesKey32)) {
+            *error = "Gagal mendekripsi index dengan kunci AES yang diberikan.";
+            return false;
+        }
+        std::string plainSha1;
+        const bool plainMatches =
+            Sha1Bytes(index.data(), index.size(), &plainSha1) &&
+            plainSha1 == footer.indexHashHex;
+        if (!cipherMatches && !plainMatches) {
+            *error = "Kunci AES salah (SHA-1 index tidak cocok dengan footer) — "
+                     "atau index corrupt. Kunci TIDAK disimpan.";
+            return false;
+        }
+    } else {
+        std::string indexSha1;
+        if (!Sha1RangeFd(fd, footer.indexOffset, footer.indexSize, &indexSha1)) {
+            *error = "Tidak bisa membaca index pak.";
+            return false;
+        }
+        if (indexSha1 != footer.indexHashHex) {
+            *error = "SHA-1 index tidak cocok dengan footer — index corrupt. File ditolak.";
+            return false;
+        }
     }
     Cursor c;
     c.data = index.data();
@@ -578,6 +954,7 @@ bool LoadEpicPak(int fd, int64_t fileSize, const char* fileName,
     c.pos = 0;
     EpicPak p;
     p.version = footer.version;
+    p.isV8A = footer.isV8A;
     memcpy(p.guid, footer.guid, 16);
     p.indexOffset = footer.indexOffset;
     p.indexSize = footer.indexSize;
@@ -592,33 +969,231 @@ bool LoadEpicPak(int fd, int64_t fileSize, const char* fileName,
         *error = "Jumlah entri index tidak valid.";
         return false;
     }
-    // Versi>=10 punya pathHashSeed — sudah ditolak di atas (maks 8).
     p.entries.resize((size_t)numEntries);
-    for (int32_t i = 0; i < numEntries; ++i) {
-        if (!ParseEntry(&c, p.version, &p.entries[i])) {
-            *error = "Record entri index #" + std::to_string(i) + " tidak bisa dibaca. File corrupt.";
+    if (p.version < 10) {
+        // ---- Index FLAT v8/v9: tiap entri punya FString path sendiri. ----
+        for (int32_t i = 0; i < numEntries; ++i) {
+            if (!ParseFString(&c, &p.entries[i].path)) {
+                *error = "Path entri index #" + std::to_string(i) + " tidak bisa dibaca. File corrupt.";
+                return false;
+            }
+            if (!ParseEntryStandard(&c, p.version, p.isV8A, &p.entries[i])) {
+                *error = "Record entri index #" + std::to_string(i) + " tidak bisa dibaca. File corrupt.";
+                return false;
+            }
+            if (p.entries[i].flags & 0x01) {
+                *error = "Entri #" + std::to_string(i) + " terenkripsi — repack tidak mendukung entri terenkripsi.";
+                return false;
+            }
+        }
+        // Index terenkripsi punya padding di akhir (kelipatan 16 byte);
+        // index biasa harus habis tepat di akhir.
+        if (!indexWasEncrypted && c.pos != c.size) {
+            *error = "Sisa byte di index tidak sesuai ukuran index. File corrupt.";
             return false;
         }
-        if (p.entries[i].flags & 0x01) {
-            *error = "Entri #" + std::to_string(i) + " terenkripsi — repack tidak mendukung entri terenkripsi.";
+    } else {
+        // ---- Index v10/v11: path hash seed + PHI + FDI + encoded + non-encoded. ----
+        p.pathHashSeed = c.U64();
+        if (!c.ok) {
+            *error = "Path hash seed index tidak bisa dibaca. File corrupt.";
             return false;
         }
-    }
-    if (!ParseDir(&c, &p.root, 0)) {
-        *error = "Directory index tidak bisa dibaca. File corrupt.";
-        return false;
-    }
-    if (c.pos != c.size) {
-        *error = "Sisa byte di index tidak sesuai ukuran index. File corrupt.";
-        return false;
-    }
-    if (!BuildPaths(p.root, "", &p.entries)) {
-        *error = "Directory index tidak konsisten dengan daftar entri.";
-        return false;
-    }
-    for (size_t i = 0; i < p.entries.size(); ++i) {
-        if (p.entries[i].path.empty()) {
-            *error = "Entri #" + std::to_string(i) + " tidak ada di directory index.";
+        // Path Hash Index (blob di luar index utama; isinya tidak dipakai
+        // untuk daftar path — path berasal dari FDI — tapi dibaca untuk
+        // memvalidasi struktur pak).
+        const uint32_t hasPhi = c.U32();
+        if (!c.ok) {
+            *error = "Flag path hash index tidak bisa dibaca. File corrupt.";
+            return false;
+        }
+        if (hasPhi != 0) {
+            const int64_t phiOffset = c.I64();
+            const int64_t phiSize = c.I64();
+            unsigned char phiHash[20];
+            if (!c.Bytes(phiHash, 20)) {
+                *error = "Info path hash index tidak bisa dibaca. File corrupt.";
+                return false;
+            }
+            if (phiOffset < 0 || phiSize <= 0 || phiOffset + phiSize > fileSize) {
+                *error = "Path hash index di luar ukuran file. File corrupt.";
+                return false;
+            }
+            std::vector<unsigned char> phiBuf((size_t)phiSize);
+            if (PreadFull(fd, phiBuf.data(), (size_t)phiSize, phiOffset) != (ssize_t)phiSize) {
+                *error = "Tidak bisa membaca path hash index.";
+                return false;
+            }
+            if (indexWasEncrypted) {
+                if (phiBuf.size() % 16 != 0 ||
+                    !Aes256EcbDecryptInPlace(phiBuf.data(), phiBuf.size(), aesKey32)) {
+                    *error = "Gagal mendekripsi path hash index dengan kunci AES.";
+                    return false;
+                }
+            }
+            Cursor phi;
+            phi.data = phiBuf.data();
+            phi.size = phiBuf.size();
+            phi.pos = 0;
+            const int32_t phiCount = phi.I32();
+            if (!phi.ok || phiCount < 0 || phiCount > kRepackMaxEntries) {
+                *error = "Path hash index tidak valid. File corrupt.";
+                return false;
+            }
+            for (int32_t i = 0; i < phiCount; ++i) {
+                (void)phi.U64();  // hash path
+                (void)phi.I32();  // offset entri ter-encode
+                if (!phi.ok) {
+                    *error = "Path hash index tidak valid. File corrupt.";
+                    return false;
+                }
+            }
+        }
+        // Full Directory Index (blob di luar index utama) — SUMBER PATH.
+        const uint32_t hasFdi = c.U32();
+        if (!c.ok) {
+            *error = "Flag full directory index tidak bisa dibaca. File corrupt.";
+            return false;
+        }
+        // (dir -> [(nama file, offset entri ter-encode)])
+        std::vector<std::pair<std::string, std::vector<std::pair<std::string, int32_t>>>> fdiDirs;
+        if (hasFdi != 0) {
+            const int64_t fdiOffset = c.I64();
+            const int64_t fdiSize = c.I64();
+            unsigned char fdiHash[20];
+            if (!c.Bytes(fdiHash, 20)) {
+                *error = "Info full directory index tidak bisa dibaca. File corrupt.";
+                return false;
+            }
+            if (fdiOffset < 0 || fdiSize <= 0 || fdiOffset + fdiSize > fileSize) {
+                *error = "Full directory index di luar ukuran file. File corrupt.";
+                return false;
+            }
+            std::vector<unsigned char> fdiBuf((size_t)fdiSize);
+            if (PreadFull(fd, fdiBuf.data(), (size_t)fdiSize, fdiOffset) != (ssize_t)fdiSize) {
+                *error = "Tidak bisa membaca full directory index.";
+                return false;
+            }
+            if (indexWasEncrypted) {
+                if (fdiBuf.size() % 16 != 0 ||
+                    !Aes256EcbDecryptInPlace(fdiBuf.data(), fdiBuf.size(), aesKey32)) {
+                    *error = "Gagal mendekripsi full directory index dengan kunci AES.";
+                    return false;
+                }
+            }
+            Cursor fdi;
+            fdi.data = fdiBuf.data();
+            fdi.size = fdiBuf.size();
+            fdi.pos = 0;
+            const int32_t dirCount = fdi.I32();
+            if (!fdi.ok || dirCount < 0 || dirCount > 100000) {
+                *error = "Full directory index tidak valid. File corrupt.";
+                return false;
+            }
+            for (int32_t d = 0; d < dirCount; ++d) {
+                std::string dirName;
+                if (!ParseFString(&fdi, &dirName)) {
+                    *error = "Nama direktori di full directory index tidak bisa dibaca. File corrupt.";
+                    return false;
+                }
+                const int32_t fileCount = fdi.I32();
+                if (!fdi.ok || fileCount < 0 || fileCount > kRepackMaxEntries) {
+                    *error = "Jumlah file direktori tidak valid. File corrupt.";
+                    return false;
+                }
+                std::vector<std::pair<std::string, int32_t>> files;
+                for (int32_t i = 0; i < fileCount; ++i) {
+                    std::string fileName;
+                    if (!ParseFString(&fdi, &fileName)) {
+                        *error = "Nama file di full directory index tidak bisa dibaca. File corrupt.";
+                        return false;
+                    }
+                    const int32_t encOffset = fdi.I32();
+                    if (!fdi.ok) {
+                        *error = "Offset entri di full directory index tidak bisa dibaca. File corrupt.";
+                        return false;
+                    }
+                    files.push_back(std::make_pair(fileName, encOffset));
+                }
+                fdiDirs.push_back(std::make_pair(dirName, std::move(files)));
+            }
+        } else {
+            *error = "Pak v10/v11 ini tidak punya full directory index — "
+                     "daftar file tidak bisa dipulihkan dari pak ini.";
+            return false;
+        }
+        // Blob entri ter-encode + entri non-encode (di dalam index utama).
+        const uint32_t encodedSize = c.U32();
+        if (!c.ok || encodedSize > (uint32_t)kRepackMaxIndexBytes) {
+            *error = "Ukuran blob entri ter-encode tidak valid. File corrupt.";
+            return false;
+        }
+        std::vector<unsigned char> encodedBlob;
+        if (encodedSize > 0) {
+            if (!c.Need(encodedSize)) {
+                *error = "Blob entri ter-encode di luar ukuran index. File corrupt.";
+                return false;
+            }
+            encodedBlob.assign(c.data + c.pos, c.data + c.pos + encodedSize);
+            c.pos += encodedSize;
+        }
+        const int32_t nonEncodedCount = c.I32();
+        if (!c.ok || nonEncodedCount < 0 || nonEncodedCount > kRepackMaxEntries) {
+            *error = "Jumlah entri non-encode tidak valid. File corrupt.";
+            return false;
+        }
+        std::vector<EpicEntry> nonEncoded;
+        nonEncoded.resize((size_t)nonEncodedCount);
+        for (int32_t i = 0; i < nonEncodedCount; ++i) {
+            if (!ParseEntryStandard(&c, p.version, p.isV8A, &nonEncoded[i])) {
+                *error = "Record entri non-encode #" + std::to_string(i) + " tidak bisa dibaca. File corrupt.";
+                return false;
+            }
+        }
+        if (!indexWasEncrypted && c.pos != c.size) {
+            *error = "Sisa byte di index tidak sesuai ukuran index. File corrupt.";
+            return false;
+        }
+        // Bangun path + entri dari FDI (seperti repak Pak::read).
+        size_t filled = 0;
+        for (const auto& dir : fdiDirs) {
+            std::string dirName = dir.first;
+            if (!dirName.empty() && dirName[0] == '/') dirName.erase(0, 1);
+            for (const auto& file : dir.second) {
+                if (filled >= p.entries.size()) {
+                    *error = "Full directory index punya file lebih banyak dari jumlah entri.";
+                    return false;
+                }
+                EpicEntry& e = p.entries[filled];
+                e.path = dirName + file.first;
+                const int32_t encOffset = file.second;
+                if (encOffset >= 0) {
+                    Cursor ec;
+                    ec.data = encodedBlob.data();
+                    ec.size = encodedBlob.size();
+                    ec.pos = (size_t)encOffset;
+                    if (!ParseEntryEncoded(&ec, p.version, p.isV8A, &e)) {
+                        *error = "Entri ter-encode '" + e.path + "' tidak bisa dibaca. File corrupt.";
+                        return false;
+                    }
+                } else {
+                    const int64_t idx = (int64_t)(-encOffset) - 1;
+                    if (idx < 0 || idx >= (int64_t)nonEncoded.size()) {
+                        *error = "Offset entri non-encode untuk '" + e.path + "' tidak valid.";
+                        return false;
+                    }
+                    e = nonEncoded[(size_t)idx];
+                    e.path = dirName + file.first;
+                }
+                if (e.flags & 0x01) {
+                    *error = "Entri '" + e.path + "' terenkripsi — repack tidak mendukung entri terenkripsi.";
+                    return false;
+                }
+                ++filled;
+            }
+        }
+        if (filled != p.entries.size()) {
+            *error = "Full directory index tidak konsisten dengan jumlah entri index.";
             return false;
         }
     }
@@ -626,32 +1201,47 @@ bool LoadEpicPak(int fd, int64_t fileSize, const char* fileName,
     return true;
 }
 
+// Nama metode dari nilai tersimpan (nilai = slot+1, 0 = None).
+// Slot diambil dari daftar footer pak; bila slot tidak ada di footer,
+// dipakai urutan baku UE (Zlib, Gzip, Oodle, Zstd, LZ4).
 std::string MethodNameOf(const EpicPak& pak, const EpicEntry& e) {
-    uint32_t idx = 0;
-    if (pak.version >= 8) {
-        idx = e.methodIndex;
-    } else {
-        idx = e.legacyMethod;
+    if (e.storedMethod == 0) return "None";
+    const uint32_t slot = e.storedMethod - 1;
+    if (slot < pak.methods.size() && !pak.methods[slot].empty()) {
+        return pak.methods[slot];
     }
-    if (idx < pak.methods.size() && !pak.methods[idx].empty()) return pak.methods[idx];
-    switch (idx) {
-        case 0: return "None";
-        case 1: return "Zlib";
-        case 2: return "Gzip";
-        case 3: return "Oodle";
-        case 4: return "Zstd";
-        case 5: return "LZ4";
-        default: return "Unknown";
-    }
+    static const char* kDefaultNames[] = {"Zlib", "Gzip", "Oodle", "Zstd", "LZ4"};
+    if (slot < 5) return kDefaultNames[slot];
+    return "Unknown";
 }
 
-// Cari index metode kompresi berdasarkan nama di daftar footer.
-// -1 bila tidak ada.
-int FindMethodIndex(const EpicPak& pak, const std::string& name) {
-    for (size_t i = 0; i < pak.methods.size(); ++i) {
-        if (pak.methods[i] == name) return (int)i;
+// Cari / alokasikan slot metode di footer untuk [name].
+// "None" tidak butuh slot (nilai tersimpan 0). Bila nama belum ada,
+// dipakai slot kosong pertama di footer (dan blok metode diperbarui).
+// Mengisi storedOut (nilai tersimpan: 0 atau slot+1). false bila tidak
+// ada slot kosong.
+bool ResolveMethodStored(EpicPak* pak, const std::string& name, uint32_t* storedOut) {
+    if (name == "None") { *storedOut = 0; return true; }
+    for (size_t i = 0; i < pak->methods.size(); ++i) {
+        if (pak->methods[i] == name) { *storedOut = (uint32_t)i + 1; return true; }
     }
-    return -1;
+    for (size_t i = 0; i < pak->methods.size(); ++i) {
+        if (pak->methods[i].empty()) {
+            pak->methods[i] = name;
+            // Perbarui blok metode verbatim (slot 32 byte, nama + NUL).
+            const size_t slotBytes = pak->methodsBlock.size();
+            const size_t need = (i + 1) * 32;
+            if (slotBytes >= need) {
+                unsigned char* slot = &pak->methodsBlock[i * 32];
+                memset(slot, 0, 32);
+                const size_t n = name.size() < 32 ? name.size() : 32;
+                memcpy(slot, name.data(), n);
+            }
+            *storedOut = (uint32_t)i + 1;
+            return true;
+        }
+    }
+    return false;
 }
 
 std::string EntriesJson(const EpicPak& pak) {
@@ -665,9 +1255,11 @@ std::string EntriesJson(const EpicPak& pak) {
         json += "{\"path\":\"" + JsonEscape(e.path) + "\"";
         json += ",\"size\":" + std::to_string(e.uncompressedSize);
         json += ",\"compressedSize\":" + std::to_string(e.size);
-        json += ",\"methodIndex\":" + std::to_string(pak.version >= 8 ? e.methodIndex : e.legacyMethod);
+        json += ",\"methodIndex\":" + std::to_string(e.storedMethod);
         json += ",\"methodName\":\"" + JsonEscape(MethodNameOf(pak, e)) + "\"";
-        json += ",\"hash\":\"" + HexOf(e.hash, 20) + "\"";
+        json += ",\"hash\":\"" + (e.hasHash ? HexOf(e.hash, 20) : std::string()) + "\"";
+        json += ",\"hasHash\":" + std::string(e.hasHash ? "true" : "false");
+        json += ",\"isEncoded\":" + std::string(e.isEncoded ? "true" : "false");
         json += ",\"encrypted\":" + std::to_string((e.flags & 0x01) ? 1 : 0);
         json += ",\"flags\":" + std::to_string((int)e.flags);
         json += ",\"offset\":" + std::to_string(e.offset);
@@ -697,13 +1289,15 @@ bool CopyPayload(int srcFd, int64_t srcOffset, int64_t size,
     return true;
 }
 
-// Tulis data pengganti ke outFd (streaming).
+// Tulis data pengganti ke outFd (streaming), mulai di outOffset.
 // method: "None" = mentah, "Zlib" = zlib level 6 blok 64 KB.
+// blockBase = posisi awal blok pertama relatif terhadap offset entri
+// (ukuran header standar — blok v5+ mulai dari sana, bukan dari 0).
 // Mengisi: outCompressedSize, outHashHex (SHA-1 data asli),
 // blocks (start/end relatif), warnings bila metode jatuh ke None.
 // Mengembalikan false + error bila gagal.
 bool WriteReplacement(int replFd, int64_t replSize, const std::string& method,
-                      int outFd, int64_t outOffset,
+                      int outFd, int64_t outOffset, int64_t blockBase,
                       int64_t* outCompressedSize, std::string* outHashHex,
                       std::vector<std::pair<int64_t, int64_t>>* blocks,
                       std::string* error) {
@@ -739,7 +1333,7 @@ bool WriteReplacement(int replFd, int64_t replSize, const std::string& method,
         }
         replPos += (int64_t)want;
         remaining -= (int64_t)want;
-        const int64_t blockStart = written;
+        const int64_t blockStart = blockBase + written;
         if (!useZlib) {
             if (!PwriteFull(outFd, inBuf.data(), want, outOffset + written)) {
                 ok = false; *error = "Gagal menulis file pengganti ke .pak tujuan."; break;
@@ -775,7 +1369,7 @@ bool WriteReplacement(int replFd, int64_t replSize, const std::string& method,
             if (ret != Z_STREAM_END) {
                 ok = false; *error = "Kompresi zlib tidak selesai."; break;
             }
-            blocks->push_back(std::make_pair(blockStart, written));
+            blocks->push_back(std::make_pair(blockStart, blockBase + written));
         }
     }
     if (ok) {
@@ -794,18 +1388,163 @@ bool WriteReplacement(int replFd, int64_t replSize, const std::string& method,
     return ok;
 }
 
-// Tulis index + footer ke outFd di posisi indexOffset. Mengisi
-// indexHashHex hasil. Mengembalikan false + error bila gagal.
+// Tulis header entri standar di bagian data (offset field = 0,
+// seperti repak EntryLocation::Data). Data mengikuti setelah header.
+bool WriteDataHeader(int outFd, int64_t entryOffset, int version, bool isV8A,
+                     const EpicEntry& e) {
+    std::vector<unsigned char> header;
+    WriteEntryStandard(&header, version, isV8A, e, false);
+    return PwriteFull(outFd, header.data(), header.size(), entryOffset);
+}
+
+// Ukuran header standar satu entri (untuk posisi data + verifikasi).
+uint64_t HeaderSizeOf(int version, bool isV8A, const EpicEntry& e) {
+    return StandardEntrySize(version, isV8A, e.storedMethod != 0,
+                             (uint32_t)e.blocks.size());
+}
+
+// Pisah path jadi (direktori berakhir "/", nama file) — seperti repak
+// split_path_child. "/" atau "" -> nullopt (tidak dipakai di FDI).
+bool SplitPathChild(const std::string& path, std::string* outDir,
+                    std::string* outFile) {
+    if (path.empty() || path == "/") return false;
+    std::string p = path;
+    while (p.size() > 1 && p.back() == '/') p.pop_back();
+    const size_t slash = p.rfind('/');
+    if (slash == std::string::npos) {
+        *outDir = "/";
+        *outFile = p;
+    } else {
+        *outDir = p.substr(0, slash + 1);
+        *outFile = p.substr(slash + 1);
+    }
+    return true;
+}
+
+// Tulis index + (bila v10/v11) blob PHI/FDI + footer ke outFd di posisi
+// indexOffset. Mengisi indexHashHex hasil. Mengembalikan false + error
+// bila gagal. entries = entri final (sudah termasuk ganti/tambah,
+// tanpa yang dihapus untuk v10/v11).
 bool WriteIndexAndFooter(int outFd, int64_t indexOffset,
                          const EpicPak& srcPak, const std::vector<EpicEntry>& entries,
-                         const EpicDir& root, std::string* outIndexHashHex,
+                         std::string* outIndexHashHex,
                          int64_t* outTotalSize, std::string* error) {
     std::vector<unsigned char> index;
-    WriteFString(&index, srcPak.mountPoint);
-    AppendI32(&index, (int32_t)entries.size());
-    // Versi>=10 punya pathHashSeed — sudah ditolak di LoadEpicPak.
-    for (const auto& e : entries) WriteEntry(&index, srcPak.version, e);
-    WriteDir(&index, root);
+    std::vector<unsigned char> phiBuf;
+    std::vector<unsigned char> fdiBuf;
+    if (srcPak.version < 10) {
+        // ---- Index FLAT v8/v9: path + record per entri. ----
+        WriteFString(&index, srcPak.mountPoint);
+        AppendI32(&index, (int32_t)entries.size());
+        for (const auto& e : entries) {
+            WriteFString(&index, e.path);
+            WriteEntryStandard(&index, srcPak.version, srcPak.isV8A, e, true);
+        }
+    } else {
+        // ---- Index v10/v11 (seperti repak Pak::write). ----
+        // 1) Encode semua entri; yang tidak bisa di-encode masuk daftar
+        // non-encode (offset FDI negatif: -(index+1)).
+        std::vector<unsigned char> encodedBlob;
+        std::vector<int32_t> entryOffsets;  // per entri: offset blob / -(idx+1)
+        std::vector<EpicEntry> nonEncoded;
+        for (const auto& e : entries) {
+            const size_t off = encodedBlob.size();
+            if (WriteEntryEncoded(&encodedBlob, e)) {
+                entryOffsets.push_back((int32_t)off);
+            } else {
+                entryOffsets.push_back(-((int32_t)nonEncoded.size() + 1));
+                nonEncoded.push_back(e);
+            }
+        }
+        // 2) PHI blob: count + (hash FNV-1a path, offset i32) + u32 0.
+        {
+            AppendI32(&phiBuf, (int32_t)entries.size());
+            for (size_t i = 0; i < entries.size(); ++i) {
+                AppendU64(&phiBuf, Fnv64Path(entries[i].path, srcPak.pathHashSeed));
+                AppendI32(&phiBuf, entryOffsets[i]);
+            }
+            AppendI32(&phiBuf, 0);
+        }
+        // 3) FDI blob: semua direktori induk (termasuk yang kosong) +
+        // file per direktori, terurut (std::map = urutan repak BTreeMap).
+        {
+            std::map<std::string, std::map<std::string, int32_t>> fdi;
+            for (size_t i = 0; i < entries.size(); ++i) {
+                std::string dir, file;
+                if (!SplitPathChild(entries[i].path, &dir, &file)) {
+                    *error = "Path entri '" + entries[i].path + "' tidak bisa masuk directory index.";
+                    return false;
+                }
+                // Daftarkan semua direktori induk (repak generate_full_directory_index).
+                std::string p = entries[i].path;
+                while (true) {
+                    std::string parent, base;
+                    if (!SplitPathChild(p, &parent, &base)) break;
+                    fdi[parent];  // buat entri direktori (boleh kosong)
+                    if (parent == "/") break;
+                    // Naik satu tingkat: hapus komponen terakhir dari p.
+                    std::string pp = parent;
+                    while (pp.size() > 1 && pp.back() == '/') pp.pop_back();
+                    if (pp == p) break;
+                    p = pp;
+                }
+                fdi[dir][file] = entryOffsets[i];
+            }
+            AppendI32(&fdiBuf, (int32_t)fdi.size());
+            for (const auto& dkv : fdi) {
+                WriteFString(&fdiBuf, dkv.first);
+                AppendI32(&fdiBuf, (int32_t)dkv.second.size());
+                for (const auto& fkv : dkv.second) {
+                    WriteFString(&fdiBuf, fkv.first);
+                    AppendI32(&fdiBuf, fkv.second);
+                }
+            }
+        }
+        // 4) Index utama. Offset PHI/FDI dihitung dari ukuran akhir
+        // index (PHI mulai tepat setelah index utama).
+        std::vector<unsigned char> nonEncodedBuf;
+        for (const auto& e : nonEncoded) {
+            WriteEntryStandard(&nonEncodedBuf, srcPak.version, srcPak.isV8A, e, true);
+        }
+        const int64_t mainIndexSize =
+            (int64_t)(4 + srcPak.mountPoint.size() + 1) + 4 + 8 + 4 + 36 + 4 + 36 +
+            4 + (int64_t)encodedBlob.size() + 4 + (int64_t)nonEncodedBuf.size();
+        const int64_t phiOffset = indexOffset + mainIndexSize;
+        const int64_t fdiOffset = phiOffset + (int64_t)phiBuf.size();
+        std::string phiHashHex, fdiHashHex;
+        if (!Sha1Bytes(phiBuf.data(), phiBuf.size(), &phiHashHex) ||
+            !Sha1Bytes(fdiBuf.data(), fdiBuf.size(), &fdiHashHex)) {
+            *error = "Gagal hitung SHA-1 blob index v10/v11.";
+            return false;
+        }
+        WriteFString(&index, srcPak.mountPoint);
+        AppendI32(&index, (int32_t)entries.size());
+        AppendU64(&index, srcPak.pathHashSeed);
+        AppendU32(&index, 1);  // ada path hash index
+        AppendI64(&index, phiOffset);
+        AppendI64(&index, (int64_t)phiBuf.size());
+        for (int i = 0; i < 20; ++i) {
+            unsigned int v = 0;
+            sscanf(phiHashHex.c_str() + i * 2, "%02x", &v);
+            index.push_back((unsigned char)v);
+        }
+        AppendU32(&index, 1);  // ada full directory index
+        AppendI64(&index, fdiOffset);
+        AppendI64(&index, (int64_t)fdiBuf.size());
+        for (int i = 0; i < 20; ++i) {
+            unsigned int v = 0;
+            sscanf(fdiHashHex.c_str() + i * 2, "%02x", &v);
+            index.push_back((unsigned char)v);
+        }
+        AppendU32(&index, (uint32_t)encodedBlob.size());
+        AppendBytes(&index, encodedBlob.data(), encodedBlob.size());
+        AppendU32(&index, (uint32_t)nonEncoded.size());
+        AppendBytes(&index, nonEncodedBuf.data(), nonEncodedBuf.size());
+        if ((int64_t)index.size() != mainIndexSize) {
+            *error = "Kesalahan internal: ukuran index v10/v11 tidak sesuai hitungan.";
+            return false;
+        }
+    }
     std::string hashHex;
     if (!Sha1Bytes(index.data(), index.size(), &hashHex)) {
         *error = "Gagal hitung SHA-1 index baru.";
@@ -815,8 +1554,21 @@ bool WriteIndexAndFooter(int outFd, int64_t indexOffset,
         *error = "Gagal menulis index baru.";
         return false;
     }
+    int64_t cursor = indexOffset + (int64_t)index.size();
+    if (srcPak.version >= 10) {
+        if (!PwriteFull(outFd, phiBuf.data(), phiBuf.size(), cursor)) {
+            *error = "Gagal menulis path hash index baru.";
+            return false;
+        }
+        cursor += (int64_t)phiBuf.size();
+        if (!PwriteFull(outFd, fdiBuf.data(), fdiBuf.size(), cursor)) {
+            *error = "Gagal menulis full directory index baru.";
+            return false;
+        }
+        cursor += (int64_t)fdiBuf.size();
+    }
     // Footer: GUID + bEncryptedIndex(0) + magic + versi + indexOffset +
-    // indexSize + indexHash + [versi>=8: blok metode verbatim].
+    // indexSize + indexHash + [v9: frozen 0] + [slot metode].
     std::vector<unsigned char> footer;
     AppendBytes(&footer, srcPak.guid, 16);
     footer.push_back(0);  // index tidak terenkripsi
@@ -832,14 +1584,17 @@ bool WriteIndexAndFooter(int outFd, int64_t indexOffset,
         hashBytes[i] = (unsigned char)v;
     }
     AppendBytes(&footer, hashBytes, 20);
-    if (srcPak.version >= 8) {
-        // Blok metode 5x32 byte disalin VERBATIM dari pak sumber
-        // (byte-per-byte, termasuk padding) — bukan direkonstruksi
-        // dari nama, supaya footer hasil identik dengan sumber.
-        if (srcPak.methodsBlock.size() == 160) {
-            AppendBytes(&footer, srcPak.methodsBlock.data(), 160);
+    if (srcPak.version == 9) footer.push_back(0);  // frozen = false
+    {
+        const int slotCount = (srcPak.version == 8 && srcPak.isV8A) ? 4 : 5;
+        // Blok metode disalin VERBATIM dari pak sumber (byte-per-byte,
+        // termasuk padding) bila ukurannya cocok — supaya footer hasil
+        // identik dengan sumber. (ResolveMethodStored sudah memperbarui
+        // blok ini bila ada slot baru.)
+        if ((int)srcPak.methodsBlock.size() == slotCount * 32) {
+            AppendBytes(&footer, srcPak.methodsBlock.data(), srcPak.methodsBlock.size());
         } else {
-            for (int m = 0; m < 5; ++m) {
+            for (int m = 0; m < slotCount; ++m) {
                 std::vector<unsigned char> slot(32, 0);
                 const std::string name = (m < (int)srcPak.methods.size()) ? srcPak.methods[m] : "";
                 const size_t n = name.size() < 32 ? name.size() : 32;
@@ -848,24 +1603,27 @@ bool WriteIndexAndFooter(int outFd, int64_t indexOffset,
             }
         }
     }
-    if (!PwriteFull(outFd, footer.data(), footer.size(), indexOffset + (int64_t)index.size())) {
+    if (!PwriteFull(outFd, footer.data(), footer.size(), cursor)) {
         *error = "Gagal menulis footer baru.";
         return false;
     }
     *outIndexHashHex = hashHex;
-    *outTotalSize = indexOffset + (int64_t)index.size() + (int64_t)footer.size();
+    *outTotalSize = cursor + (int64_t)footer.size();
     return true;
 }
 
-// Verifikasi .pak hasil: parse ulang dari outFd dan bandingkan
-// dengan yang diharapkan (nama, ukuran asli, hash).
+// Verifikasi .pak hasil: parse ulang dari outFd (parser yang SAMA,
+// bukan parser kedua) dan bandingkan dengan yang diharapkan (nama,
+// ukuran, metode, hash bila ada). Payload tidak boleh tumpang tindih
+// dengan index dan tidak boleh keluar batas file.
+// expected: (path, hashHex, hasHash, uncompressedSize, storedMethod).
 bool VerifyOutput(int outFd, int64_t outSize,
-                  const std::vector<std::pair<std::string, std::string>>& expectedHashByPath,
+                  const std::vector<EpicEntry>& expected,
                   int expectedVersion, const std::string& expectedMount,
                   std::string* error) {
     EpicPak out;
     std::string loadError;
-    if (!LoadEpicPak(outFd, outSize, "output.pak", &out, &loadError)) {
+    if (!LoadEpicPak(outFd, outSize, "output.pak", nullptr, &out, &loadError, nullptr)) {
         *error = "Verifikasi gagal — .pak hasil tidak bisa dibaca ulang: " + loadError;
         return false;
     }
@@ -877,7 +1635,7 @@ bool VerifyOutput(int outFd, int64_t outSize,
         *error = "Verifikasi gagal — mount point pak hasil berubah.";
         return false;
     }
-    if (out.entries.size() != expectedHashByPath.size()) {
+    if (out.entries.size() != expected.size()) {
         *error = "Verifikasi gagal — jumlah entri pak hasil tidak sesuai.";
         return false;
     }
@@ -885,11 +1643,13 @@ bool VerifyOutput(int outFd, int64_t outSize,
     std::vector<std::pair<int64_t, int64_t>> ranges;
     for (const auto& e : out.entries) {
         if (e.flags & 0x02) continue;  // delete record: tanpa payload
-        if (e.offset < 0 || e.size < 0 || e.offset + e.size > out.indexOffset) {
+        const uint64_t headerSize = HeaderSizeOf(out.version, out.isV8A, e);
+        const int64_t end = e.offset + (int64_t)headerSize + e.size;
+        if (e.offset < 0 || e.size < 0 || end > out.indexOffset) {
             *error = "Verifikasi gagal — payload entri di luar batas file.";
             return false;
         }
-        ranges.push_back(std::make_pair(e.offset, e.offset + e.size));
+        ranges.push_back(std::make_pair(e.offset, end));
     }
     // Cek tumpang tindih (diurutkan offset).
     std::sort(ranges.begin(), ranges.end());
@@ -901,12 +1661,22 @@ bool VerifyOutput(int outFd, int64_t outSize,
     }
     for (size_t i = 0; i < out.entries.size(); ++i) {
         const EpicEntry& e = out.entries[i];
-        const std::string& wantHash = expectedHashByPath[i].second;
-        if (e.path != expectedHashByPath[i].first) {
+        const EpicEntry& want = expected[i];
+        if (!SamePakPath(e.path, want.path)) {
             *error = "Verifikasi gagal — urutan/nama entri berubah.";
             return false;
         }
-        if (HexOf(e.hash, 20) != wantHash) {
+        if (e.uncompressedSize != want.uncompressedSize) {
+            *error = "Verifikasi gagal — ukuran entri '" + e.path + "' tidak cocok.";
+            return false;
+        }
+        if (e.storedMethod != want.storedMethod) {
+            *error = "Verifikasi gagal — metode kompresi entri '" + e.path + "' berubah.";
+            return false;
+        }
+        // Hash hanya dibandingkan bila kedua sisi punya hash
+        // (entri ter-encode v10+ tidak punya hash).
+        if (want.hasHash && e.hasHash && HexOf(e.hash, 20) != HexOf(want.hash, 20)) {
             *error = "Verifikasi gagal — hash entri '" + e.path + "' tidak cocok.";
             return false;
         }
@@ -918,11 +1688,44 @@ bool VerifyOutput(int outFd, int64_t outSize,
 
 enum class OpKind { kReplace, kAdd, kRemove };
 
+// Bandingkan dua path .pak dengan mengabaikan SATU "/" di awal —
+// path v10/v11 dari FDI tidak berawalan "/", path input user selalu
+// dinormalisasi berawalan "/". Keduanya menunjuk file yang sama.
+std::string StripOneLeadingSlash(const std::string& s) {
+    if (!s.empty() && s[0] == '/') return s.substr(1);
+    return s;
+}
+
+bool SamePakPath(const std::string& a, const std::string& b) {
+    return StripOneLeadingSlash(a) == StripOneLeadingSlash(b);
+}
+
+// Parse kunci AES hex (64 karakter) dari pemanggil JNI.
+// nullptr = tidak ada kunci; mengisi keyBuf bila ada.
+bool ParseAesKeyHex(const char* hex, unsigned char keyBuf32[32],
+                    const unsigned char** outPtr, std::string* error) {
+    *outPtr = nullptr;
+    if (!hex || hex[0] == '\0') return true;
+    if (!HexToBytes32(hex, keyBuf32)) {
+        *error = "Kunci AES tidak valid (harus 64 karakter hex = 32 byte).";
+        return false;
+    }
+    *outPtr = keyBuf32;
+    return true;
+}
+
 int DoRepack(int srcFd, int64_t srcSize, const char* srcName,
              const char* entryPathRaw, int replFd, int64_t replSize,
-             int outFd, OpKind op, char* outJson, size_t outJsonSize) {
+             int outFd, OpKind op, const char* aesKeyHex,
+             char* outJson, size_t outJsonSize) {
     // Guard sudah dipanggil pemanggil JNI (GuardEnforceForOp OP_SAVE);
     // di sini hanya logika repack.
+    unsigned char keyBuf[32];
+    const unsigned char* keyPtr = nullptr;
+    std::string error;
+    if (!ParseAesKeyHex(aesKeyHex, keyBuf, &keyPtr, &error)) {
+        return WriteJson(outJson, outJsonSize, ErrJson(error));
+    }
     const std::string targetPath = NormalizePakPath(entryPathRaw ? entryPathRaw : "");
     if (targetPath.empty()) {
         return WriteJson(outJson, outJsonSize, ErrJson(
@@ -931,8 +1734,8 @@ int DoRepack(int srcFd, int64_t srcSize, const char* srcName,
             "/Game/SanAndreas/... ."));
     }
     EpicPak src;
-    std::string error;
-    if (!LoadEpicPak(srcFd, srcSize, srcName, &src, &error)) {
+    bool needsKey = false;
+    if (!LoadEpicPak(srcFd, srcSize, srcName, keyPtr, &src, &error, &needsKey)) {
         return WriteJson(outJson, outJsonSize, ErrJson(error));
     }
     if ((op == OpKind::kReplace || op == OpKind::kAdd) && replSize < 0) {
@@ -945,7 +1748,7 @@ int DoRepack(int srcFd, int64_t srcSize, const char* srcName,
     // Cari entri target (replace/remove) atau cek duplikat (add).
     int targetIdx = -1;
     for (size_t i = 0; i < src.entries.size(); ++i) {
-        if (src.entries[i].path == targetPath) { targetIdx = (int)i; break; }
+        if (SamePakPath(src.entries[i].path, targetPath)) { targetIdx = (int)i; break; }
     }
     if (op == OpKind::kReplace || op == OpKind::kRemove) {
         if (targetIdx < 0) {
@@ -958,23 +1761,33 @@ int DoRepack(int srcFd, int64_t srcSize, const char* srcName,
             return WriteJson(outJson, outJsonSize, ErrJson(
                 "File '" + targetPath + "' sudah ada di dalam .pak. Pakai Ganti, bukan Tambah."));
         }
-        // Path baru harus di bawah mount point pak.
-        if (!src.mountPoint.empty()) {
-            std::string mount = src.mountPoint;
-            while (!mount.empty() && mount.back() == '/') mount.pop_back();
-            if (targetPath.size() <= mount.size() ||
-                targetPath.compare(0, mount.size(), mount) != 0 ||
-                targetPath[mount.size()] != '/') {
-                return WriteJson(outJson, outJsonSize, ErrJson(
-                    "Path baru harus di bawah mount point pak (" + mount +
-                    "/). Contoh: " + mount + "/Textures/file.uasset"));
-            }
-        }
+        // CATATAN: TIDAK ada lagi syarat "path baru harus di bawah mount
+        // point" — mount point adalah path filesystem ("../../../...")
+        // sedangkan path entri adalah path virtual ("/Game/..."): dua
+        // namespace berbeda, jadi syarat lama menolak SEMUA tambah file
+        // di pak GTA DE asli. Yang dicek hanya NormalizePakPath di atas.
     }
 
     std::vector<EpicEntry> newEntries = src.entries;
-    EpicDir newRoot = src.root;
     std::vector<std::string> warnings;
+
+    if (op == OpKind::kRemove && src.version >= 10) {
+        // v10/v11: entri ter-encode tidak punya flag delete — entri yang
+        // dihapus HILANG dari index baru (tidak ditulis sama sekali).
+        newEntries.erase(newEntries.begin() + targetIdx);
+    } else if (op == OpKind::kRemove) {
+        // v<=9: delete record UE4 (flags bit 1, ukuran 0, tanpa payload).
+        EpicEntry& e = newEntries[targetIdx];
+        memset(e.hash, 0, 20);
+        e.hasHash = false;
+        e.offset = 0;
+        e.size = 0;
+        e.uncompressedSize = 0;
+        e.blocks.clear();
+        e.blockSize = 0;
+        e.flags = (uint8_t)(e.flags | 0x02);
+        e.storedMethod = 0;
+    }
 
     // Siapkan entri hasil (untuk add: entri baru di akhir).
     EpicEntry resultEntry;
@@ -982,31 +1795,22 @@ int DoRepack(int srcFd, int64_t srcSize, const char* srcName,
     if (op == OpKind::kAdd) {
         resultEntry = EpicEntry();
         resultEntry.path = targetPath;
-        resultEntry.methodIndex = 0;
-        resultEntry.methodNumber = 0;
-        resultEntry.legacyMethod = 0;
+        resultEntry.hasHash = false;
+        resultEntry.isEncoded = false;
         newEntries.push_back(resultEntry);
         targetIdx = (int)newEntries.size() - 1;
-    } else if (op == OpKind::kRemove) {
-        EpicEntry& e = newEntries[targetIdx];
-        memset(e.hash, 0, 20);
-        memset(e.guid, 0, 16);
-        e.offset = 0;
-        e.size = 0;
-        e.uncompressedSize = 0;
-        e.blocks.clear();
-        e.blockSize = 0;
-        e.flags = (uint8_t)(e.flags | 0x02);  // delete record
-        // Metode dipertahankan apa adanya (tidak relevan untuk delete).
     }
 
     // Tentukan metode kompresi file pengganti (replace/add).
+    uint32_t resultStored = 0;
     if (op == OpKind::kReplace || op == OpKind::kAdd) {
         std::string origMethod = "None";
         if (op == OpKind::kReplace) {
             origMethod = MethodNameOf(src, src.entries[targetIdx]);
         }
-        if (origMethod == "Zlib") {
+        if (replSize == 0) {
+            resultMethod = "None";
+        } else if (origMethod == "Zlib") {
             resultMethod = "Zlib";
         } else if (origMethod == "None") {
             resultMethod = "None";
@@ -1014,36 +1818,43 @@ int DoRepack(int srcFd, int64_t srcSize, const char* srcName,
             resultMethod = "None";
             warnings.push_back("Metode asli '" + origMethod +
                 "' tidak bisa dipakai untuk kompresi di HP (zstd hanya "
-                "decompress, Oodle dilarang) — file pengganti disimpan "
+                "decompress, Oodle tidak didukung) — file pengganti disimpan "
                 "tanpa kompresi (None).");
         }
-        // Pastikan metode target ada di daftar footer.
-        int methodIdx = FindMethodIndex(src, resultMethod);
-        if (methodIdx < 0) {
+        // Pastikan metode target ada di daftar footer (alokasikan slot
+        // kosong bila perlu). "None" tidak butuh slot (nilai 0).
+        if (!ResolveMethodStored(&src, resultMethod, &resultStored)) {
             return WriteJson(outJson, outJsonSize, ErrJson(
                 "Metode kompresi '" + resultMethod + "' tidak ada di daftar "
-                "metode footer pak ini. Repack dibatalkan."));
+                "metode footer pak ini dan tidak ada slot kosong. Repack dibatalkan."));
         }
-        resultEntry.methodIndex = (uint32_t)methodIdx;
-        resultEntry.methodNumber = 0;
-        resultEntry.legacyMethod = (uint32_t)methodIdx;
     }
 
-    // --- Fase payload: tulis payload ke outFd secara streaming ---
+    // --- Fase payload: tulis [header entri][data] ke outFd, streaming ---
+    // Offset entri menunjuk ke HEADER (bukan ke data mentah) — data mulai
+    // di offset + ukuran header standar. Blok v5+ relatif terhadap offset
+    // entri dan mulai dari ukuran header.
     int64_t outOffset = 0;
     for (size_t i = 0; i < newEntries.size(); ++i) {
         EpicEntry& e = newEntries[i];
         const bool isTarget = (op != OpKind::kRemove && (int)i == targetIdx &&
                                (op == OpKind::kReplace || op == OpKind::kAdd));
-        if (op == OpKind::kRemove && (int)i == targetIdx) {
-            e.offset = 0;  // delete record: tanpa payload
+        if ((e.flags & 0x02) != 0) {
+            e.offset = 0;  // delete record (v<=9): tanpa payload
             continue;
         }
         if (isTarget) {
+            const uint32_t blockCount =
+                (resultMethod == "Zlib" && replSize > 0)
+                    ? (uint32_t)((replSize + (int64_t)kRepackBlockSize - 1) / (int64_t)kRepackBlockSize)
+                    : 0;
+            const int64_t headerSize = (int64_t)StandardEntrySize(
+                src.version, src.isV8A, resultMethod != "None", blockCount);
             int64_t compSize = 0;
             std::string hashHex;
             std::vector<std::pair<int64_t, int64_t>> blocks;
-            if (!WriteReplacement(replFd, replSize, resultMethod, outFd, outOffset,
+            if (!WriteReplacement(replFd, replSize, resultMethod, outFd,
+                                  outOffset + headerSize, headerSize,
                                   &compSize, &hashHex, &blocks, &error)) {
                 return WriteJson(outJson, outJsonSize, ErrJson(error));
             }
@@ -1055,37 +1866,40 @@ int DoRepack(int srcFd, int64_t srcSize, const char* srcName,
                 sscanf(hashHex.c_str() + b * 2, "%02x", &v);
                 e.hash[b] = (unsigned char)v;
             }
-            memset(e.guid, 0, 16);
+            e.hasHash = true;
+            e.isEncoded = false;
             e.blocks = blocks;
             e.flags = 0;
             e.blockSize = (resultMethod == "Zlib") ? (uint32_t)kRepackBlockSize : 0;
-            if (src.version >= 8) {
-                e.methodIndex = resultEntry.methodIndex;
-                e.methodNumber = 0;
-            } else {
-                e.legacyMethod = resultEntry.legacyMethod;
+            e.storedMethod = resultStored;
+            if (!WriteDataHeader(outFd, outOffset, src.version, src.isV8A, e)) {
+                return WriteJson(outJson, outJsonSize, ErrJson(
+                    "Gagal menulis header entri '" + e.path + "' ke .pak tujuan."));
             }
-            outOffset += compSize;
+            outOffset += headerSize + compSize;
         } else {
-            const EpicEntry& orig = src.entries[i];
-            if (orig.size > 0) {
-                if (orig.offset < 0 || orig.offset + orig.size > src.indexOffset) {
+            // Salin entri lama: header ditulis ulang (offset field 0),
+            // lalu data mentah disalin dari [offset + headerSize].
+            const int64_t origOffset = e.offset;
+            const uint64_t headerSize = HeaderSizeOf(src.version, src.isV8A, e);
+            if (origOffset < 0 || e.size < 0 ||
+                origOffset + (int64_t)headerSize + e.size > src.indexOffset) {
+                return WriteJson(outJson, outJsonSize, ErrJson(
+                    "Payload entri '" + e.path + "' di luar batas file. File corrupt."));
+            }
+            if (!WriteDataHeader(outFd, outOffset, src.version, src.isV8A, e)) {
+                return WriteJson(outJson, outJsonSize, ErrJson(
+                    "Gagal menulis header entri '" + e.path + "' ke .pak tujuan."));
+            }
+            if (e.size > 0) {
+                if (!CopyPayload(srcFd, origOffset + (int64_t)headerSize, e.size,
+                                 outFd, outOffset + (int64_t)headerSize)) {
                     return WriteJson(outJson, outJsonSize, ErrJson(
-                        "Payload entri '" + orig.path + "' di luar batas file. File corrupt."));
-                }
-                if (!CopyPayload(srcFd, orig.offset, orig.size, outFd, outOffset)) {
-                    return WriteJson(outJson, outJsonSize, ErrJson(
-                        "Gagal menyalin payload entri '" + orig.path + "'."));
+                        "Gagal menyalin payload entri '" + e.path + "'."));
                 }
             }
             e.offset = outOffset;
-            outOffset += orig.size;
-        }
-    }
-    if (op == OpKind::kAdd) {
-        if (!InsertPath(&newRoot, targetPath, targetIdx)) {
-            return WriteJson(outJson, outJsonSize, ErrJson(
-                "Gagal memasukkan '" + targetPath + "' ke directory index."));
+            outOffset += (int64_t)headerSize + e.size;
         }
     }
 
@@ -1093,18 +1907,14 @@ int DoRepack(int srcFd, int64_t srcSize, const char* srcName,
     const int64_t indexOffset = outOffset;
     std::string indexHashHex;
     int64_t totalSize = 0;
-    if (!WriteIndexAndFooter(outFd, indexOffset, src, newEntries, newRoot,
+    if (!WriteIndexAndFooter(outFd, indexOffset, src, newEntries,
                              &indexHashHex, &totalSize, &error)) {
         return WriteJson(outJson, outJsonSize, ErrJson(error));
     }
     fsync(outFd);
 
-    // --- Verifikasi: baca ulang .pak hasil ---
-    std::vector<std::pair<std::string, std::string>> expected;
-    for (size_t i = 0; i < newEntries.size(); ++i) {
-        expected.push_back(std::make_pair(newEntries[i].path, HexOf(newEntries[i].hash, 20)));
-    }
-    if (!VerifyOutput(outFd, totalSize, expected, src.version, src.mountPoint, &error)) {
+    // --- Verifikasi: baca ulang .pak hasil (parser yang sama) ---
+    if (!VerifyOutput(outFd, totalSize, newEntries, src.version, src.mountPoint, &error)) {
         return WriteJson(outJson, outJsonSize, ErrJson(error));
     }
 
@@ -1130,12 +1940,18 @@ int DoRepack(int srcFd, int64_t srcSize, const char* srcName,
 } // namespace
 
 int RepackListEpicFd(int fd, int64_t fileSize, const char* fileName,
-                     char* outJson, size_t outJsonSize) {
+                     const char* aesKeyHex, char* outJson, size_t outJsonSize) {
     gtade::GuardEnforceForOp(gtade::kOpOpen);
     if (fd < 0 || !fileName || !outJson || outJsonSize == 0) return -1;
-    EpicPak pak;
+    unsigned char keyBuf[32];
+    const unsigned char* keyPtr = nullptr;
     std::string error;
-    if (!LoadEpicPak(fd, fileSize, fileName, &pak, &error)) {
+    if (!ParseAesKeyHex(aesKeyHex, keyBuf, &keyPtr, &error)) {
+        return WriteJson(outJson, outJsonSize, ErrJson(error));
+    }
+    EpicPak pak;
+    bool needsKey = false;
+    if (!LoadEpicPak(fd, fileSize, fileName, keyPtr, &pak, &error, &needsKey)) {
         return WriteJson(outJson, outJsonSize, ErrJson(error));
     }
     return WriteJson(outJson, outJsonSize, EntriesJson(pak));
@@ -1143,30 +1959,32 @@ int RepackListEpicFd(int fd, int64_t fileSize, const char* fileName,
 
 int RepackReplaceFd(int srcFd, int64_t srcSize, const char* srcName,
                     const char* entryPath, int replFd, int64_t replSize,
-                    int outFd, char* outJson, size_t outJsonSize) {
+                    int outFd, const char* aesKeyHex,
+                    char* outJson, size_t outJsonSize) {
     gtade::GuardEnforceForOp(gtade::kOpSave);
     if (srcFd < 0 || replFd < 0 || outFd < 0 || !srcName || !entryPath ||
         !outJson || outJsonSize == 0) {
         return WriteJson(outJson, outJsonSize, ErrJson("Argumen repack tidak valid."));
     }
     return DoRepack(srcFd, srcSize, srcName, entryPath, replFd, replSize,
-                    outFd, OpKind::kReplace, outJson, outJsonSize);
+                    outFd, OpKind::kReplace, aesKeyHex, outJson, outJsonSize);
 }
 
 int RepackAddFd(int srcFd, int64_t srcSize, const char* srcName,
                 const char* entryPath, int replFd, int64_t replSize,
-                int outFd, char* outJson, size_t outJsonSize) {
+                int outFd, const char* aesKeyHex,
+                char* outJson, size_t outJsonSize) {
     gtade::GuardEnforceForOp(gtade::kOpSave);
     if (srcFd < 0 || replFd < 0 || outFd < 0 || !srcName || !entryPath ||
         !outJson || outJsonSize == 0) {
         return WriteJson(outJson, outJsonSize, ErrJson("Argumen repack tidak valid."));
     }
     return DoRepack(srcFd, srcSize, srcName, entryPath, replFd, replSize,
-                    outFd, OpKind::kAdd, outJson, outJsonSize);
+                    outFd, OpKind::kAdd, aesKeyHex, outJson, outJsonSize);
 }
 
 int RepackRemoveFd(int srcFd, int64_t srcSize, const char* srcName,
-                   const char* entryPath, int outFd,
+                   const char* entryPath, int outFd, const char* aesKeyHex,
                    char* outJson, size_t outJsonSize) {
     gtade::GuardEnforceForOp(gtade::kOpSave);
     if (srcFd < 0 || outFd < 0 || !srcName || !entryPath ||
@@ -1174,13 +1992,13 @@ int RepackRemoveFd(int srcFd, int64_t srcSize, const char* srcName,
         return WriteJson(outJson, outJsonSize, ErrJson("Argumen repack tidak valid."));
     }
     return DoRepack(srcFd, srcSize, srcName, entryPath, -1, 0,
-                    outFd, OpKind::kRemove, outJson, outJsonSize);
+                    outFd, OpKind::kRemove, aesKeyHex, outJson, outJsonSize);
 }
 
 // ---------- Single Engine: validasi + extract (parser Epic yang sama) ----------
 
 int EpicValidateFd(int fd, int64_t fileSize, const char* fileName,
-                   char* outJson, size_t outJsonSize) {
+                   const char* aesKeyHex, char* outJson, size_t outJsonSize) {
     gtade::GuardEnforceForOp(gtade::kOpOpen);
     if (fd < 0 || !fileName || !outJson || outJsonSize == 0) return -1;
     const std::string name = fileName;
@@ -1198,16 +2016,34 @@ int EpicValidateFd(int fd, int64_t fileSize, const char* fileName,
         return WriteJson(outJson, outJsonSize,
             "{\"ok\":false,\"status\":\"INVALID\",\"message\":\"File terlalu besar (>= 4 GB).\"}");
     }
-    EpicPak pak;
-    std::string error;
-    if (!LoadEpicPak(fd, fileSize, fileName, &pak, &error)) {
-        return WriteJson(outJson, outJsonSize,
-            "{\"ok\":false,\"status\":\"INVALID\",\"message\":\"" + JsonEscape(error) + "\"}");
-    }
+    // SHA-1 streaming seluruh file (dipakai juga sebagai id pak untuk
+    // penyimpanan kunci — dihitung dulu supaya tersedia juga bila pak
+    // terenkripsi dan butuh kunci).
     std::string sha1;
     if (!Sha1RangeFd(fd, 0, fileSize, &sha1)) {
         return WriteJson(outJson, outJsonSize,
             "{\"ok\":false,\"status\":\"INVALID\",\"message\":\"Tidak bisa membaca file.\"}");
+    }
+    unsigned char keyBuf[32];
+    const unsigned char* keyPtr = nullptr;
+    std::string error;
+    if (!ParseAesKeyHex(aesKeyHex, keyBuf, &keyPtr, &error)) {
+        return WriteJson(outJson, outJsonSize,
+            "{\"ok\":false,\"status\":\"INVALID\",\"message\":\"" + JsonEscape(error) + "\"}");
+    }
+    EpicPak pak;
+    bool needsKey = false;
+    if (!LoadEpicPak(fd, fileSize, fileName, keyPtr, &pak, &error, &needsKey)) {
+        if (needsKey) {
+            std::string json = "{\"ok\":false,\"status\":\"NEEDS_KEY\",\"message\":\"";
+            json += JsonEscape(error);
+            json += "\",\"fileName\":\"" + JsonEscape(name) + "\",\"fileSize\":" + std::to_string(fileSize);
+            json += ",\"sha1\":\"" + sha1 + "\"";
+            json += ",\"indexEncrypted\":true,\"method\":\"SINGLE_ENGINE_EPIC\"}";
+            return WriteJson(outJson, outJsonSize, json);
+        }
+        return WriteJson(outJson, outJsonSize,
+            "{\"ok\":false,\"status\":\"INVALID\",\"message\":\"" + JsonEscape(error) + "\"}");
     }
     std::string methodsJson = "[";
     for (size_t i = 0; i < pak.methods.size(); ++i) {
@@ -1387,12 +2223,19 @@ bool ZstdDecompressStreamFd(int fd, int64_t offset, int64_t compLen, int outFd,
 } // namespace
 
 int EpicExtractAllFd(int fd, int64_t fileSize, const char* fileName,
-                     const char* outDir, char* outJson, size_t outJsonSize) {
+                     const char* outDir, const char* aesKeyHex,
+                     char* outJson, size_t outJsonSize) {
     gtade::GuardEnforceForOp(gtade::kOpSave);
     if (fd < 0 || !fileName || !outDir || !outJson || outJsonSize == 0) return -1;
-    EpicPak pak;
+    unsigned char keyBuf[32];
+    const unsigned char* keyPtr = nullptr;
     std::string error;
-    if (!LoadEpicPak(fd, fileSize, fileName, &pak, &error)) {
+    if (!ParseAesKeyHex(aesKeyHex, keyBuf, &keyPtr, &error)) {
+        return WriteJson(outJson, outJsonSize, ErrJson(error));
+    }
+    EpicPak pak;
+    bool needsKey = false;
+    if (!LoadEpicPak(fd, fileSize, fileName, keyPtr, &pak, &error, &needsKey)) {
         return WriteJson(outJson, outJsonSize, ErrJson(error));
     }
     const std::string root = outDir;
@@ -1434,11 +2277,22 @@ int EpicExtractAllFd(int fd, int64_t fileSize, const char* fileName,
         bool entryOk = (shaCtx != nullptr) &&
             (EVP_DigestInit_ex(shaCtx, EVP_sha1(), nullptr) == 1);
         std::string entryError;
+        // Data entri mulai SETELAH header (offset menunjuk ke header,
+        // bukan ke data mentah). Blok v5+ sudah relatif terhadap offset
+        // entri (blok pertama mulai dari ukuran header), jadi posisi
+        // blok = offset + nilai blok.
+        const int64_t dataStart = e.offset + (int64_t)HeaderSizeOf(pak.version, pak.isV8A, e);
         if (entryOk) {
             const std::string method = MethodNameOf(pak, e);
-            if (method == "None") {
+            if (method == "Oodle") {
+                // Oodle TIDAK didukung: library Oodle milik RAD Game Tools
+                // (proprietary) dan tidak tersedia di HP ini. Entri
+                // dilewati dengan pesan jelas — TIDAK disimpan sebagai None.
+                entryOk = false;
+                entryError = "entri ini memakai Oodle, belum didukung di HP (butuh library Oodle resmi)";
+            } else if (method == "None") {
                 int64_t remaining = e.size;
-                int64_t pos = e.offset;
+                int64_t pos = dataStart;
                 while (remaining > 0 && entryOk) {
                     const size_t want = (size_t)(remaining < (int64_t)kChunk
                         ? remaining : (int64_t)kChunk);
@@ -1459,7 +2313,7 @@ int EpicExtractAllFd(int fd, int64_t fileSize, const char* fileName,
                     // (tidak pernah memuat seluruh payload ke RAM).
                     if (e.size < 0) {
                         entryOk = false; entryError = "tidak bisa membaca payload";
-                    } else if (!InflateStreamFd(fd, e.offset, e.size, outFd, shaCtx)) {
+                    } else if (!InflateStreamFd(fd, dataStart, e.size, outFd, shaCtx)) {
                         entryOk = false; entryError = "dekompresi zlib gagal";
                     }
                 } else {
@@ -1480,7 +2334,7 @@ int EpicExtractAllFd(int fd, int64_t fileSize, const char* fileName,
                     // (tidak pernah memuat seluruh payload ke RAM).
                     if (e.size < 0) {
                         entryOk = false; entryError = "tidak bisa membaca payload";
-                    } else if (!ZstdDecompressStreamFd(fd, e.offset, e.size, outFd, shaCtx)) {
+                    } else if (!ZstdDecompressStreamFd(fd, dataStart, e.size, outFd, shaCtx)) {
                         entryOk = false; entryError = "dekompresi zstd gagal";
                     }
                 } else {
@@ -1504,7 +2358,9 @@ int EpicExtractAllFd(int fd, int64_t fileSize, const char* fileName,
         if (entryOk && shaCtx) {
             if (EVP_DigestFinal_ex(shaCtx, digest, &digestLen) != 1) {
                 entryOk = false; entryError = "gagal hitung SHA-1";
-            } else if (HexOf(digest, digestLen) != HexOf(e.hash, 20)) {
+            } else if (e.hasHash && HexOf(digest, digestLen) != HexOf(e.hash, 20)) {
+                // Entri ter-encode v10+ tidak punya hash — SHA-1 tidak
+                // bisa diverifikasi, jadi dilewati (bukan gagal).
                 entryOk = false; entryError = "SHA-1 tidak cocok dengan index";
             }
         }

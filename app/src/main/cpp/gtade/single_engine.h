@@ -53,26 +53,31 @@ const int kOpList = 5;
 void GuardForOp(int op);
 
 // Validasi .pak (parser Epic tunggal). JSON seperti EpicValidateFd.
+// aesKeyHex: kunci AES-256 hex (64 karakter) untuk index terenkripsi,
+// atau null/kosong bila tidak ada.
 int ValidatePakFd(int fd, int64_t fileSize, const char* fileName,
-                  char* outJson, size_t outJsonSize);
+                  const char* aesKeyHex, char* outJson, size_t outJsonSize);
 
 // Daftar isi .pak Epic (parser Epic tunggal). JSON seperti RepackListEpicFd.
 int ListPakFd(int fd, int64_t fileSize, const char* fileName,
-              char* outJson, size_t outJsonSize);
+              const char* aesKeyHex, char* outJson, size_t outJsonSize);
 
 // Extract semua isi .pak Epic ke outDir (streaming). JSON seperti EpicExtractAllFd.
 int ExtractPakFd(int fd, int64_t fileSize, const char* fileName,
-                 const char* outDir, char* outJson, size_t outJsonSize);
+                 const char* outDir, const char* aesKeyHex,
+                 char* outJson, size_t outJsonSize);
 
 // Repack / edit-save (parser + writer Epic tunggal).
 int RepackReplaceFd(int srcFd, int64_t srcSize, const char* srcName,
                     const char* entryPath, int replFd, int64_t replSize,
-                    int outFd, char* outJson, size_t outJsonSize);
+                    int outFd, const char* aesKeyHex,
+                    char* outJson, size_t outJsonSize);
 int RepackAddFd(int srcFd, int64_t srcSize, const char* srcName,
                 const char* entryPath, int replFd, int64_t replSize,
-                int outFd, char* outJson, size_t outJsonSize);
+                int outFd, const char* aesKeyHex,
+                char* outJson, size_t outJsonSize);
 int RepackRemoveFd(int srcFd, int64_t srcSize, const char* srcName,
-                   const char* entryPath, int outFd,
+                   const char* entryPath, int outFd, const char* aesKeyHex,
                    char* outJson, size_t outJsonSize);
 
 // Utilitas .pak / install (delegasi ke gtade_pak / gtade_games).

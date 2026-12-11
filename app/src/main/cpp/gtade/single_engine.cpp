@@ -32,45 +32,48 @@ int VerifySoDir(const char* nativeLibDir) {
 }
 
 int ValidatePakFd(int fd, int64_t fileSize, const char* fileName,
-                  char* outJson, size_t outJsonSize) {
+                  const char* aesKeyHex, char* outJson, size_t outJsonSize) {
     gtade::GuardEnforceForOp(gtade::kOpOpen);
-    return gtade::EpicValidateFd(fd, fileSize, fileName, outJson, outJsonSize);
+    return gtade::EpicValidateFd(fd, fileSize, fileName, aesKeyHex, outJson, outJsonSize);
 }
 
 int ListPakFd(int fd, int64_t fileSize, const char* fileName,
-              char* outJson, size_t outJsonSize) {
+              const char* aesKeyHex, char* outJson, size_t outJsonSize) {
     gtade::GuardEnforceForOp(gtade::kOpOpen);
-    return gtade::RepackListEpicFd(fd, fileSize, fileName, outJson, outJsonSize);
+    return gtade::RepackListEpicFd(fd, fileSize, fileName, aesKeyHex, outJson, outJsonSize);
 }
 
 int ExtractPakFd(int fd, int64_t fileSize, const char* fileName,
-                 const char* outDir, char* outJson, size_t outJsonSize) {
+                 const char* outDir, const char* aesKeyHex,
+                 char* outJson, size_t outJsonSize) {
     gtade::GuardEnforceForOp(gtade::kOpSave);
-    return gtade::EpicExtractAllFd(fd, fileSize, fileName, outDir, outJson, outJsonSize);
+    return gtade::EpicExtractAllFd(fd, fileSize, fileName, outDir, aesKeyHex, outJson, outJsonSize);
 }
 
 int RepackReplaceFd(int srcFd, int64_t srcSize, const char* srcName,
                     const char* entryPath, int replFd, int64_t replSize,
-                    int outFd, char* outJson, size_t outJsonSize) {
+                    int outFd, const char* aesKeyHex,
+                    char* outJson, size_t outJsonSize) {
     gtade::GuardEnforceForOp(gtade::kOpSave);
     return gtade::RepackReplaceFd(srcFd, srcSize, srcName, entryPath,
-                                  replFd, replSize, outFd, outJson, outJsonSize);
+                                  replFd, replSize, outFd, aesKeyHex, outJson, outJsonSize);
 }
 
 int RepackAddFd(int srcFd, int64_t srcSize, const char* srcName,
                 const char* entryPath, int replFd, int64_t replSize,
-                int outFd, char* outJson, size_t outJsonSize) {
+                int outFd, const char* aesKeyHex,
+                char* outJson, size_t outJsonSize) {
     gtade::GuardEnforceForOp(gtade::kOpSave);
     return gtade::RepackAddFd(srcFd, srcSize, srcName, entryPath,
-                              replFd, replSize, outFd, outJson, outJsonSize);
+                              replFd, replSize, outFd, aesKeyHex, outJson, outJsonSize);
 }
 
 int RepackRemoveFd(int srcFd, int64_t srcSize, const char* srcName,
-                   const char* entryPath, int outFd,
+                   const char* entryPath, int outFd, const char* aesKeyHex,
                    char* outJson, size_t outJsonSize) {
     gtade::GuardEnforceForOp(gtade::kOpSave);
     return gtade::RepackRemoveFd(srcFd, srcSize, srcName, entryPath,
-                                 outFd, outJson, outJsonSize);
+                                 outFd, aesKeyHex, outJson, outJsonSize);
 }
 
 int CopyPakFd(int srcFd, int dstFd, int64_t size,

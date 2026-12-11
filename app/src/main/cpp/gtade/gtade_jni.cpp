@@ -193,7 +193,7 @@ Java_com_hozinking_pakunpacker_NativeLib_gtaDeRepackList(JNIEnv* env, jclass, ji
     const size_t kBufSize = 16 * 1024 * 1024;
     char* out = new char[kBufSize];
     out[0] = '\0';
-    const int rc = gtade::RepackListEpicFd((int)fd, (int64_t)size, name.c_str(), out, kBufSize);
+    const int rc = gtade::RepackListEpicFd((int)fd, (int64_t)size, name.c_str(), nullptr, out, kBufSize);
     jstring result;
     if (rc != 0) {
         result = NewJsonString(env, "{\"ok\":false,\"error\":\"List isi .pak gagal (kesalahan internal).\"}");
@@ -212,7 +212,7 @@ Java_com_hozinking_pakunpacker_NativeLib_gtaDeRepackReplace(JNIEnv* env, jclass,
     char out[8192];
     out[0] = '\0';
     if (gtade::RepackReplaceFd((int)srcFd, (int64_t)srcSize, src.c_str(), path.c_str(),
-                               (int)replFd, (int64_t)replSize, (int)outFd, out, sizeof(out)) != 0) {
+                               (int)replFd, (int64_t)replSize, (int)outFd, nullptr, out, sizeof(out)) != 0) {
         return NewJsonString(env, "{\"ok\":false,\"error\":\"Repack ganti file gagal (kesalahan internal).\"}");
     }
     return NewJsonString(env, std::string(out));
@@ -226,7 +226,7 @@ Java_com_hozinking_pakunpacker_NativeLib_gtaDeRepackAdd(JNIEnv* env, jclass, jin
     char out[8192];
     out[0] = '\0';
     if (gtade::RepackAddFd((int)srcFd, (int64_t)srcSize, src.c_str(), path.c_str(),
-                           (int)replFd, (int64_t)replSize, (int)outFd, out, sizeof(out)) != 0) {
+                           (int)replFd, (int64_t)replSize, (int)outFd, nullptr, out, sizeof(out)) != 0) {
         return NewJsonString(env, "{\"ok\":false,\"error\":\"Repack tambah file gagal (kesalahan internal).\"}");
     }
     return NewJsonString(env, std::string(out));
@@ -240,7 +240,7 @@ Java_com_hozinking_pakunpacker_NativeLib_gtaDeRepackRemove(JNIEnv* env, jclass, 
     char out[8192];
     out[0] = '\0';
     if (gtade::RepackRemoveFd((int)srcFd, (int64_t)srcSize, src.c_str(), path.c_str(),
-                              (int)outFd, out, sizeof(out)) != 0) {
+                              (int)outFd, nullptr, out, sizeof(out)) != 0) {
         return NewJsonString(env, "{\"ok\":false,\"error\":\"Repack hapus file gagal (kesalahan internal).\"}");
     }
     return NewJsonString(env, std::string(out));

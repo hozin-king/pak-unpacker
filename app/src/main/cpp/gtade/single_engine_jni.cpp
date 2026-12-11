@@ -62,7 +62,7 @@ std::string JsonEscape(const std::string& s) {
 
 extern "C" JNIEXPORT jstring JNICALL
 Java_com_hozinking_pakunpacker_NativeLib_engineSingleVersion(JNIEnv* env, jclass) {
-    return env->NewStringUTF("SingleEngine 1.3.0 (Epic/UE4.26)");
+    return env->NewStringUTF("SingleEngine 1.4.0 (Epic/UE4.26, pak v8-v11)");
 }
 
 extern "C" JNIEXPORT void JNICALL
@@ -106,23 +106,23 @@ Java_com_hozinking_pakunpacker_NativeLib_engineCheckTargetPackage(JNIEnv* env, j
 }
 
 extern "C" JNIEXPORT jstring JNICALL
-Java_com_hozinking_pakunpacker_NativeLib_engineValidatePakFd(JNIEnv* env, jclass, jint fd, jlong size, jstring fileName) {
+Java_com_hozinking_pakunpacker_NativeLib_engineValidatePakFd(JNIEnv* env, jclass, jint fd, jlong size, jstring fileName, jstring keyHex) {
     char out[8192];
     out[0] = '\0';
-    if (engine::ValidatePakFd((int)fd, (int64_t)size, JStringToStd(env, fileName).c_str(), out, sizeof(out)) != 0) {
+    if (engine::ValidatePakFd((int)fd, (int64_t)size, JStringToStd(env, fileName).c_str(), JStringToStd(env, keyHex).c_str(), out, sizeof(out)) != 0) {
         return NewJsonString(env, "{\"ok\":false,\"status\":\"INVALID\",\"message\":\"Validasi gagal (kesalahan internal).\"}");
     }
     return NewJsonString(env, std::string(out));
 }
 
 extern "C" JNIEXPORT jstring JNICALL
-Java_com_hozinking_pakunpacker_NativeLib_engineListPakFd(JNIEnv* env, jclass, jint fd, jlong size, jstring fileName) {
+Java_com_hozinking_pakunpacker_NativeLib_engineListPakFd(JNIEnv* env, jclass, jint fd, jlong size, jstring fileName, jstring keyHex) {
     // Buffer heap 16 MB: daftar isi bisa ribuan entri — sama seperti
     // gtaDeRepackList. Index sendiri dibatasi 64 MB di parser.
     const size_t kBufSize = 16 * 1024 * 1024;
     char* out = new char[kBufSize];
     out[0] = '\0';
-    const int rc = engine::ListPakFd((int)fd, (int64_t)size, JStringToStd(env, fileName).c_str(), out, kBufSize);
+    const int rc = engine::ListPakFd((int)fd, (int64_t)size, JStringToStd(env, fileName).c_str(), JStringToStd(env, keyHex).c_str(), out, kBufSize);
     jstring result;
     if (rc != 0) {
         result = NewJsonString(env, "{\"ok\":false,\"error\":\"List isi .pak gagal (kesalahan internal).\"}");
@@ -134,11 +134,11 @@ Java_com_hozinking_pakunpacker_NativeLib_engineListPakFd(JNIEnv* env, jclass, ji
 }
 
 extern "C" JNIEXPORT jstring JNICALL
-Java_com_hozinking_pakunpacker_NativeLib_engineExtractPakFd(JNIEnv* env, jclass, jint fd, jlong size, jstring fileName, jstring outDir) {
+Java_com_hozinking_pakunpacker_NativeLib_engineExtractPakFd(JNIEnv* env, jclass, jint fd, jlong size, jstring fileName, jstring outDir, jstring keyHex) {
     char out[8192];
     out[0] = '\0';
     if (engine::ExtractPakFd((int)fd, (int64_t)size, JStringToStd(env, fileName).c_str(),
-                             JStringToStd(env, outDir).c_str(), out, sizeof(out)) != 0) {
+                             JStringToStd(env, outDir).c_str(), JStringToStd(env, keyHex).c_str(), out, sizeof(out)) != 0) {
         return NewJsonString(env, "{\"ok\":false,\"error\":\"Extract .pak gagal (kesalahan internal).\"}");
     }
     return NewJsonString(env, std::string(out));
@@ -185,35 +185,35 @@ Java_com_hozinking_pakunpacker_NativeLib_engineToggleName(JNIEnv* env, jclass, j
 }
 
 extern "C" JNIEXPORT jstring JNICALL
-Java_com_hozinking_pakunpacker_NativeLib_engineRepackReplace(JNIEnv* env, jclass, jint srcFd, jlong srcSize, jstring srcName, jstring entryPath, jint replFd, jlong replSize, jint outFd) {
+Java_com_hozinking_pakunpacker_NativeLib_engineRepackReplace(JNIEnv* env, jclass, jint srcFd, jlong srcSize, jstring srcName, jstring entryPath, jint replFd, jlong replSize, jint outFd, jstring keyHex) {
     char out[8192];
     out[0] = '\0';
     if (engine::RepackReplaceFd((int)srcFd, (int64_t)srcSize, JStringToStd(env, srcName).c_str(),
                                 JStringToStd(env, entryPath).c_str(), (int)replFd, (int64_t)replSize,
-                                (int)outFd, out, sizeof(out)) != 0) {
+                                (int)outFd, JStringToStd(env, keyHex).c_str(), out, sizeof(out)) != 0) {
         return NewJsonString(env, "{\"ok\":false,\"error\":\"Repack ganti file gagal (kesalahan internal).\"}");
     }
     return NewJsonString(env, std::string(out));
 }
 
 extern "C" JNIEXPORT jstring JNICALL
-Java_com_hozinking_pakunpacker_NativeLib_engineRepackAdd(JNIEnv* env, jclass, jint srcFd, jlong srcSize, jstring srcName, jstring entryPath, jint replFd, jlong replSize, jint outFd) {
+Java_com_hozinking_pakunpacker_NativeLib_engineRepackAdd(JNIEnv* env, jclass, jint srcFd, jlong srcSize, jstring srcName, jstring entryPath, jint replFd, jlong replSize, jint outFd, jstring keyHex) {
     char out[8192];
     out[0] = '\0';
     if (engine::RepackAddFd((int)srcFd, (int64_t)srcSize, JStringToStd(env, srcName).c_str(),
                             JStringToStd(env, entryPath).c_str(), (int)replFd, (int64_t)replSize,
-                            (int)outFd, out, sizeof(out)) != 0) {
+                            (int)outFd, JStringToStd(env, keyHex).c_str(), out, sizeof(out)) != 0) {
         return NewJsonString(env, "{\"ok\":false,\"error\":\"Repack tambah file gagal (kesalahan internal).\"}");
     }
     return NewJsonString(env, std::string(out));
 }
 
 extern "C" JNIEXPORT jstring JNICALL
-Java_com_hozinking_pakunpacker_NativeLib_engineRepackRemove(JNIEnv* env, jclass, jint srcFd, jlong srcSize, jstring srcName, jstring entryPath, jint outFd) {
+Java_com_hozinking_pakunpacker_NativeLib_engineRepackRemove(JNIEnv* env, jclass, jint srcFd, jlong srcSize, jstring srcName, jstring entryPath, jint outFd, jstring keyHex) {
     char out[8192];
     out[0] = '\0';
     if (engine::RepackRemoveFd((int)srcFd, (int64_t)srcSize, JStringToStd(env, srcName).c_str(),
-                               JStringToStd(env, entryPath).c_str(), (int)outFd, out, sizeof(out)) != 0) {
+                               JStringToStd(env, entryPath).c_str(), (int)outFd, JStringToStd(env, keyHex).c_str(), out, sizeof(out)) != 0) {
         return NewJsonString(env, "{\"ok\":false,\"error\":\"Repack hapus file gagal (kesalahan internal).\"}");
     }
     return NewJsonString(env, std::string(out));

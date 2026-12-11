@@ -153,9 +153,11 @@ struct StdFooter {
 };
 
 // Cari magic standar 0x5A6F12E1 (byte: E1 12 6F 5A) di tail, parse footer.
-// FPakInfo: guid 16 + bEncryptedIndex 1 SEBELUM magic; sesudah magic:
+// FPakInfo: guid 16 + bEncryptedIndex 1 SEBELUM magic (v7+); sesudah magic:
 // versi (4) + indexOffset (8) + indexSize (8) + indexHash (20) +
-// [versi>=8: 5 nama metode x 32 byte].
+// [v9: frozen 1 byte] + [v8A: 4 x 32 byte nama metode; v8B+: 5 x 32 byte].
+// V8A vs V8B dibedakan dari ukuran footer (189 vs 221 byte). Footer
+// WAJIB berakhir tepat di EOF (menolak magic palsu di data index).
 bool ParseStdFooter(const unsigned char* tail, size_t tailSize, StdFooter* out) {
     static const unsigned char kMagic[4] = {0xE1, 0x12, 0x6F, 0x5A};
     for (size_t i = 0; i + 4 <= tailSize; ++i) {
@@ -164,17 +166,32 @@ bool ParseStdFooter(const unsigned char* tail, size_t tailSize, StdFooter* out) 
         const unsigned char* p = tail + i + 4;
         StdFooter f;
         f.version = (int)ReadU32Le(p); p += 4;
+        if (f.version < 1 || f.version > 99) continue;
         f.indexOffset = ReadI64Le(p); p += 8;
         f.indexSize = ReadI64Le(p); p += 8;
         f.indexHashHex = HexOf(p, 20); p += 20;
         if (f.version >= 8) {
-            for (int m = 0; m < 5; ++m) {
+            // v9 punya 1 byte frozen sebelum daftar metode.
+            if (f.version == 9) {
+                if ((size_t)(p - tail) + 1 > tailSize) continue;
+                p += 1;
+            }
+            // v8: 189 byte (V8A, 4 slot) vs 221 byte (V8B, 5 slot).
+            int slotCount = 5;
+            if (f.version == 8 && i >= 17) {
+                const size_t footerSize = (tailSize - i) + 17;
+                if (footerSize == 189) slotCount = 4;
+                else if (footerSize != 221) continue;
+            }
+            for (int m = 0; m < slotCount; ++m) {
                 if (p + 32 > tail + tailSize) break;
                 std::string s((const char*)p, 32);
                 while (!s.empty() && (s.back() == '\0' || s.back() == ' ')) s.pop_back();
                 if (!s.empty()) f.compressionMethods.push_back(s);
                 p += 32;
             }
+            // Footer harus berakhir tepat di EOF.
+            if ((size_t)(p - tail) != tailSize) continue;
         }
         f.indexEncrypted = (i >= 1 && tail[i - 1] == 1);
         *out = f;
