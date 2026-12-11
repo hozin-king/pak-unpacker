@@ -144,6 +144,11 @@ jobs:
           body: |
             Pak Unpacker v${{ steps.version.outputs.version }} — unpack & repack/edit-save file .pak Unreal Engine (GTA Definitive Edition Android, SpongeBob BFBB / Cosmic Shake, dan game UE lain).
 
+            BARU di v1.5.1 — auto-extract + progres loading yang jujur:
+            - Setelah pilih file .pak, aplikasi OTOMATIS membaca daftar isi, lalu minta folder tujuan sekali dan langsung mengekstrak SEMUA entri ke sana (Unpack Semua) — tanpa pindah tab atau cari tombol. Folder hasil extract langsung siap "Repack dari Folder" (ada manifest), dan ada tombol Batal selama extract.
+            - Selama penyalinan .pak ke cache dan baca indeks, progres ditampilkan jujur ("Menyalin file ke cache… 45%", "Membaca indeks…"), bukan layar kosong tanpa indikator.
+            - Tombol manual (Lihat Isi, Extract Semua, Unpack Semua, Repack) tetap ada dan tetap berfungsi — auto ini tambahan, bukan pengganti.
+
             BARU di v1.5.0 — engine repak (Rust, MIT OR Apache-2.0):
             - Alur Folder (cara utama): Unpack Semua dulu ke folder (SEMUA entri, disusun per path persis seperti di dalam .pak) -> edit file di luar -> Repack dari Folder. Streaming + progres + batal.
             - Baca .pak v2–v11; tulis v2–v9 dan v11 (Zlib/Gzip/Zstd/LZ4); AES-256 index.
@@ -151,7 +156,7 @@ jobs:
             - Entri Oodle tetap belum bisa dibaca di HP (tidak ada library Oodle untuk Android) dan dilaporkan jelas, bukan dilewati diam-diam. Hasil repack TIDAK terenkripsi walau .pak asal terenkripsi.
             - Alur satu-file C++ lama tetap ada sebagai pelengkap/fallback.
 
-            Cara pakai: pilih file .pak -> tab Edit .pak -> Unpack Semua ke folder, atau Lihat Isi -> Extract Semua, atau Edit satu file lalu Save .pak.
+            Cara pakai: pilih file .pak -> otomatis Unpack Semua ke folder yang kamu pilih -> edit file di folder itu -> Repack dari Folder (layar Mod GTA DE > tab Edit .pak).
             Tanpa internet, tanpa izin penyimpanan (SAF), tanpa root.
-            Catatan: v1.5.0 belum terverifikasi terhadap .pak GTA DE / SpongeBob asli — tolong laporkan hasil tes di HP.
+            Catatan: v1.5.1 belum terverifikasi terhadap .pak GTA DE / SpongeBob asli — tolong laporkan hasil tes di HP.
           files: Pak-Unpacker-v${{ steps.version.outputs.version }}.apk
