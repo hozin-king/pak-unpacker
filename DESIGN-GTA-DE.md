@@ -1,4 +1,4 @@
-# DESIGN — GTA DE Mod Installer (v1.1.0)
+# DESIGN — GTA DE Mod Installer (v1.3.0 — Single Engine)
 
 Dokumen desain ekstensi "GTA DE Mod Installer" untuk Pak Unpacker:
 alat install mod `.pak` GTA Trilogy: The Definitive Edition di Android
@@ -17,7 +17,10 @@ di-build / diuji** — lihat bagian "Yang belum diuji" di akhir.
 | `gtade_guard.h` / `gtade_guard.cpp` | Fail-fast gate: Android 15+, ARMv8+ 64-bit only, anti-emulator, integritas `.so`. |
 | `gtade_games.h` / `gtade_games.cpp` | Profil 3 game GTA DE (sumber kebenaran tunggal). |
 | `gtade_pak.h` / `gtade_pak.cpp` | Validasi `.pak` streaming (fd), SHA-1, copy fd→fd + verifikasi, nama file aman, toggle enable/disable. |
-| `gtade_jni.cpp` | Jembatan tipis JNI (tanpa logika). |
+| `gtade_repack.h` / `gtade_repack.cpp` | **BARU v1.2.0** — Repack / edit-save `.pak` Epic/UE4.26: parse index Epic, ganti/tambah/hapus satu file, tulis `.pak` baru (streaming), hitung ulang SHA-1 index + footer, verifikasi baca-ulang. BUKAN `PakRepackAll` PUBGM. **v1.3.0: + `EpicValidateFd` (validasi pakai parser ini) + `EpicExtractAllFd` (extract streaming None/Zlib/Zstd + SHA-1 per entri) — parser ini adalah SATU parser Epic yang dipakai Single Engine.** |
+| `gtade_jni.cpp` | Jembatan tipis JNI (tanpa logika), termasuk 4 fungsi repack. **v1.3.0: tetap ada sebagai BACKUP, tidak dipakai jalur Single Engine.** |
+| `single_engine.h` / `single_engine.cpp` | **BARU v1.3.0** — SATU ENGINE: facade tipis di atas SATU parser Epic (`gtade_repack.cpp`), SATU guard (`gtade_guard.cpp`), profil game (`gtade_games.cpp`), utilitas (`gtade_pak.cpp`: copy/SHA-1/nama aman/toggle). Semua operasi guard dulu, lalu delegasi. |
+| `single_engine_jni.cpp` | **BARU v1.3.0** — SATU-SATUNYA JNI `.pak` yang dipakai UI (`NativeLib.engine*`). |
 
 ### C++ — diubah
 | File | Perubahan |
@@ -28,36 +31,59 @@ di-build / diuji** — lihat bagian "Yang belum diuji" di akhir.
 ### Kotlin — UI tipis + JNI bridge saja
 | File | Peran |
 |---|---|
-| `gtade/GtaDeModActivity.kt` | BARU — layar 3 tab (Beranda / Buka .pak / Mod Terpasang). |
+| `gtade/GtaDeModActivity.kt` | BARU — layar 4 tab (Beranda / Buka .pak / Mod Terpasang / **Edit .pak**). |
 | `gtade/GtaDeGame.kt` | Profil game dimuat dari C++ via JNI (bukan tabel Kotlin). |
 | `gtade/GtaDePakValidator.kt` | Jembatan tipis ke `gtaDeValidatePakFd` (native). |
 | `gtade/GtaDePakStream.kt` | Transport fd SAF saja (buka/tutup fd, info storage/RAM). |
-| `gtade/GtaDePakIndex.kt` | Daftar isi + extract lewat engine native C++ (`PakListEntries` / `PakExtractAll`). |
-| `gtade/GtaDeModInstaller.kt` | Transport SAF (navigasi tree, buka fd) + keputusan dari native. |
-| `gtade/GtaDeRepackNotes.kt` | Catatan: repack DITUTUP. |
-| `PakUnpackerApp.kt` | BARU — `Application`, fail-fast gate paling awal. |
-| `NativeLib.kt` | Tambah `external fun` GTA DE (bridge saja). |
-| `MainActivity.kt` | Guard di awal `onCreate` + tombol ke `GtaDeModActivity`. |
+| `gtade/GtaDePakIndex.kt` | Daftar isi + extract lewat **Single Engine** (`SingleEngine.listFile` / `extractPakFd`); gagal = fallback ke `listEntries`/`extractAll` lama (backup). |
+| `gtade/GtaDeModInstaller.kt` | Transport SAF (navigasi tree, buka fd) + keputusan dari native — **v1.3.0: memanggil `engine*`**. |
+| `gtade/GtaDeRepack.kt` | **BARU v1.2.0** — jembatan tipis ke repack (native). **v1.3.0: lewat `SingleEngine.repackReplace/Add/Remove` + `SingleEngine.listFile`.** |
+| `gtade/SingleEngine.kt` | **BARU v1.3.0** — SATU-SATUNYA jalur `.pak` yang dipakai UI: jembatan tipis ke `NativeLib.engine*` (validasi, list, extract, repack, copy, SHA-1, profil game). |
+| `gtade/GtaDeRepackNotes.kt` | Catatan repack GTA DE (aktif) + peringatan PUBGM `repackAll` tetap dinonaktifkan (v1.3.0: JNI-nya mengembalikan error, tidak memanggil `PakRepackAll`). |
+| `PakUnpackerApp.kt` | BARU — `Application`, fail-fast gate paling awal (**v1.3.0: `engineGuardEnforce`**). |
+| `NativeLib.kt` | Tambah `external fun` GTA DE (bridge saja). **v1.3.0: + `external fun engine*` (Single Engine). Fungsi lama tetap ada sebagai backup.** |
+| `MainActivity.kt` | Guard di awal `onCreate` + tombol ke `GtaDeModActivity`. **v1.3.0: list/extract MENCOBA DULU Single Engine (`listEntriesSingleEngine` / `extractAllSingleEngine`); gagal = fallback ke jalur lama (PUBGM / UePak Kotlin). Versi engine yang ditampilkan = `engineSingleVersion()`.** |
 
 ### Layout / manifest / build — diubah
 | File | Perubahan |
 |---|---|
-| `app/src/main/res/layout/activity_gta_de_mod.xml` | BARU — layout 3 tab, dark, tombol besar. |
+| `app/src/main/res/layout/activity_gta_de_mod.xml` | BARU — layout 4 tab, dark, tombol besar. |
 | `app/src/main/res/layout/activity_main.xml` | Tambah tombol `btnGtaDeMod`. |
 | `app/src/main/AndroidManifest.xml` | `android:name=".PakUnpackerApp"` + activity `GtaDeModActivity`. |
-| `app/build.gradle` | `minSdk 35`, `abiFilters 'arm64-v8a'` saja, `versionCode 6`, `versionName '1.1.0'`, R8 aktif di build `release`. |
+| `app/build.gradle` | `minSdk 35`, `abiFilters 'arm64-v8a'` saja, `versionCode 8`, `versionName '1.3.0'`, R8 aktif di build `release`. |
 | `app/proguard-rules.pro` | Keep rule JNI bridge, Application, Activity, ViewBinding, `PakEntry`. |
 | `scripts/build-openssl-android.sh` | OpenSSL arm64-v8a saja, API 35. |
 | `.github/workflows/pr-build.yml`, `release.yml` | Cache key OpenSSL jadi `...-arm64-api35-...`. |
-| `README.md` | Bagian "GTA DE Mod Installer (v1.1.0)" + koreksi ABI CI. |
+| `README.md` | Bagian "GTA DE Mod Installer (v1.2.0)" + koreksi ABI CI. |
+
+### TIDAK ADA FILE YANG DIHAPUS (v1.3.0 — koreksi penting)
+
+User TIDAK menyuruh hapus apa pun ("loh kok di hapus? siapa suruh").
+Penyatuan v1.3.0 dilakukan dengan MENAMBAH satu lapisan (Single
+Engine) di atas kode lama, BUKAN dengan menghapus:
+- `engine.cpp` / `prpak/*` (PUBGM), `gtade_pak.cpp` (parser footer
+  kedua), `gtade_jni.cpp`, `pak_jni.cpp`, `UePak.kt`, `PubgPak.kt`,
+  `NativeKeyScanner.kt`, `VideoMp4.kt`, `EntriesAdapter.kt` —
+  SEMUA tetap ada di repo, tetap dikompilasi ke dalam SATU `.so`
+  yang sama, dan berfungsi sebagai BACKUP.
+- Yang berubah: JNI `repackAll` PUBGM di `pak_jni.cpp`
+  DINONAKTIFKAN (mengembalikan error, tidak memanggil
+  `PakRepackAll`) — fungsinya tetap ada, tidak dihapus.
+  `PakRepackAll` di `engine.cpp` tetap ada, tidak dipanggil siapa pun.
+- Jalur lama hanya dipakai sebagai FALLBACK bila Single Engine
+  menolak sebuah `.pak` (mis. pak PUBGM / terenkripsi): lihat
+  `GtaDePakIndex` (list/extract) dan `MainActivity`
+  (`listEntriesSingleEngine` / `extractAllSingleEngine`).
 
 ### Yang TIDAK diubah
-- Alur unpack-only `MainActivity` (pembaca Kotlin `UePak` warisan) tidak
-  diubah — hanya ditambah guard di awal `onCreate` dan tombol masuk ke
-  layar GTA DE. Port penuh pembaca warisan ke C++ adalah pekerjaan
-  lanjutan yang dicatat di §11, bukan bagian tugas ini.
-- Repack native (`PakRepackAll` / JNI `repackAll`) tetap TIDAK di-wire
-  ke Kotlin. Simbol JNI-nya tetap ada tapi tidak bisa dipanggil dari UI.
+- Alur unpack-only `MainActivity` (pembaca Kotlin `UePak` warisan)
+  tetap ada sebagai fallback — hanya ditambah percobaan Single
+  Engine dulu (v1.3.0) di `openCachedPak` / `extractAll` /
+  `extractSingleToTree`, plus guard di awal `onCreate` dan tombol
+  masuk ke layar GTA DE.
+- Repack native PUBGM (`PakRepackAll` / JNI `repackAll`) tetap TIDAK
+  di-wire ke Kotlin — formatnya (footer PUBGM + SM4) salah untuk
+  GTA DE. Repack GTA DE hanya lewat `gtade_repack.cpp` (lihat §8).
 
 ---
 
@@ -92,6 +118,67 @@ Kotlin/Java hanya UI tipis + JNI bridge.
 | **JNI bridge** (`gtade_jni.cpp` + `NativeLib.kt` `external fun`) | Teruskan parameter Java → C++ dan JSON hasil C++ → Java | TIDAK ADA logika (kecuali konversi tipe) |
 | **Kotlin** (`GtaDeModActivity`, `GtaDeModInstaller`, dst.) | Tampilkan UI, buka SAF picker, buka/tutup fd, navigasi `DocumentFile` (API ini memang hanya ada di Java), tampilkan hasil | TIDAK ADA keputusan validasi / keamanan / nama file |
 
+### Single Engine v1.3.0 — SATU jalur `.pak` (biar tidak ribet, tidak lag, tidak crash)
+
+Masalah yang diperbaiki user ("jadiin 1 engine aja"): sebelumnya ada
+3+ jalur `.pak` yang tumpang tindih — engine unpack lama (prpak/PUBGM),
+`PakRepackAll` PUBGM (format salah untuk GTA DE), parser Epic di
+`gtade_repack.cpp`, parser footer kedua di `gtade_pak.cpp`, dan pembaca
+`.pak` Kotlin warisan (`UePak.kt`, load seluruh file ke RAM, batas
+256 MB — sumber lag/crash untuk `.pak` besar).
+
+Penyelesaian v1.3.0 (TANPA menghapus file apa pun — lihat §1):
+- **SATU parser Epic** (`LoadEpicPak` di `gtade_repack.cpp`, magic
+  `0x5A6F12E1`, pak versi 3–8) dipakai BERSAMA oleh validasi
+  (`EpicValidateFd`), list (`RepackListEpicFd`), extract
+  (`EpicExtractAllFd`), dan repack (`RepackReplace/Add/RemoveFd`).
+  Tidak ada lagi dua parser yang bisa berbeda perilaku.
+- **SATU guard** (`GuardEnforceForOp` di `gtade_guard.cpp`): Android
+  15+, ARMv8+ 64-bit only, emulator diblokir — check yang SAMA di
+  awal setiap operasi. `single_engine.cpp` memanggilnya sekali per
+  operasi; fungsi gtade di bawahnya mengulang check yang sama
+  (idempotent, bukan implementasi kedua).
+- **SATU chunk streaming 64 KB** (`kSingleChunkBytes`) untuk semua
+  operasi: validasi (SHA-1 streaming), list (index ≤ 64 MB), extract
+  (per entri, per blok 64 KB), copy fd→fd, repack (payload disalin
+  chunk 64 KB). Tidak ada fungsi yang me-load seluruh `.pak` ke RAM.
+  Daftar file di UI di-page (RecyclerView + search di background),
+  bukan dirender sekaligus.
+- **SATU buffer**: tiap operasi memakai SATU scratch buffer 64 KB
+  (dialokasikan sekali per panggilan). Tidak ada thread pool /
+  alokasi besar per fungsi; semua operasi jalan sinkron di thread
+  pemanggil (`Dispatchers.IO` dari Kotlin).
+- **SATU JNI** (`single_engine_jni.cpp`, `NativeLib.engine*`) dan
+  **SATU jembatan Kotlin** (`SingleEngine.kt`). Semua UI
+  (`GtaDeModActivity`, `GtaDePakIndex`, `GtaDeRepack`,
+  `GtaDeModInstaller`, `GtaDePakValidator`, `MainActivity`)
+  memanggil `engine*` / `SingleEngine`.
+- **SATU profil game sebagai data** (`gtade_games.cpp`): III/VC/SA
+  (package + versi) — bukan logika terpisah.
+
+Fungsi JNI Single Engine (di `NativeLib`, implementasi
+`single_engine_jni.cpp` → `single_engine.cpp`):
+
+| Fungsi JNI | Kerja di C++ | Dipakai saat |
+|---|---|---|
+| `engineSingleVersion(): String` | `"SingleEngine 1.3.0 (Epic/UE4.26)"` | Tampilan versi di `MainActivity` |
+| `engineGuardEnforce()` / `engineGuardEnforceForOp(op)` | Gate penuh; gagal = `abort()` | Startup + sebelum open/edit/save/install/list |
+| `engineGuardCheck(): Int` | Gate, kembalikan kode tanpa crash | Tes / diagnostik |
+| `engineVerifySoDir(dir): Int` | Cek native lib dir | Startup |
+| `engineGameProfile(id)` / `engineCheckTargetPackage(pkg)` | Profil game / cek paket DE | Muat game, sebelum install |
+| `engineValidatePakFd(fd, size, name)` | Validasi Epic streaming → JSON | Buka `.pak` |
+| `engineListPakFd(fd, size, name)` | Daftar isi Epic → JSON | Lihat isi / tab Edit |
+| `engineExtractPakFd(fd, size, name, outDir)` | **BARU v1.3.0** — extract Epic streaming (None/Zlib/Zstd) + SHA-1 per entri → JSON | Extract |
+| `engineSha1Fd(fd, size)` / `engineCopyFd(srcFd, dstFd, size)` | SHA-1 / copy streaming + verifikasi | Verifikasi / install / backup |
+| `engineSafeTargetName(raw)` / `engineToggleName(name, enable)` | Nama aman / toggle | Install / enable-disable |
+| `engineRepackReplace/Add/Remove(...)` | Repack Epic + verifikasi baca-ulang → JSON | Tab Edit .pak |
+
+Fungsi JNI lama (`gtaDe*` di `gtade_jni.cpp`, `listEntries` /
+`extractAll` / `verifyResults` di `pak_jni.cpp`) TETAP ADA sebagai
+backup dan tidak dihapus — hanya tidak dipakai jalur Single Engine.
+`repackAll` PUBGM sejak v1.3.0 mengembalikan error (dinonaktifkan),
+bukan memanggil `PakRepackAll`.
+
 Pengecualian yang jujur (bukan logika bisnis):
 - Navigasi SAF tree (`DocumentFile.findFile/createFile`) dan
   `takePersistableUriPermission` adalah API Java — Kotlin hanya
@@ -118,10 +205,19 @@ Pengecualian yang jujur (bukan logika bisnis):
 | `gtaDeCopyFd(srcFd, dstFd, size): String` | Copy streaming + SHA-1 kedua sisi → JSON | Install / backup / fallback toggle |
 | `gtaDeSafeTargetName(raw): String` | Nama target aman → JSON | Install |
 | `gtaDeToggleName(name, enable): String` | Nama setelah toggle → JSON | Enable/disable mod |
+| `gtaDeRepackList(fd, size, fileName): String` | **BARU v1.2.0** — daftar isi `.pak` Epic (parser C++ sendiri) → JSON | Tab Edit .pak ("Muat Daftar (Epic)") |
+| `gtaDeRepackReplace(srcFd, srcSize, srcName, entryPath, replFd, replSize, outFd): String` | **BARU v1.2.0** — ganti isi satu file, tulis `.pak` baru + verifikasi → JSON | Tab Edit .pak (Ganti File → Save .pak) |
+| `gtaDeRepackAdd(srcFd, srcSize, srcName, entryPath, replFd, replSize, outFd): String` | **BARU v1.2.0** — tambah satu file baru, tulis `.pak` baru + verifikasi → JSON | Tab Edit .pak (Tambah File → Save .pak) |
+| `gtaDeRepackRemove(srcFd, srcSize, srcName, entryPath, outFd): String` | **BARU v1.2.0** — hapus satu file (delete record UE4), tulis `.pak` baru + verifikasi → JSON | Tab Edit .pak (Hapus File → Save .pak) |
 
+Fungsi JNI lama di tabel di atas (`gtaDe*`) tetap ada di
+`gtade_jni.cpp` sebagai BACKUP dan tidak dihapus — hanya tidak
+dipakai jalur Single Engine (UI memanggil `engine*`).
 Fungsi JNI lama (`listEntries`, `extractAll`, `verifyResults`,
 `repackAll`) tetap ada di `pak_jni.cpp` dan masing-masing memanggil
-`GuardEnforce()` dulu di C++.
+`GuardEnforce()` dulu di C++. `repackAll` (PUBGM) sejak v1.3.0
+DINONAKTIFKAN (mengembalikan error, tidak memanggil `PakRepackAll`)
+— repack GTA DE hanya lewat Single Engine (`engineRepack*`).
 
 ---
 
@@ -162,18 +258,18 @@ setengah-setengah yang berujung lag/crash di tengah buka `.pak` besar.
 | Startup aplikasi | `PakUnpackerApp.onCreate()` | `gtaDeGuardEnforce()` + `gtaDeVerifySoDir()` |
 | Startup layar utama | `MainActivity.onCreate()` (baris pertama) | `gtaDeGuardEnforce()` |
 | Startup layar GTA DE | `GtaDeModActivity.onCreate()` (sebelum UI) | `gtaDeGuardEnforce()` |
-| Sebelum `openPak()` | `GtaDeModActivity.onPakPicked` / `listPakEntries` | `gtaDeGuardEnforceForOp(OP_OPEN)` + guard di awal setiap JNI |
-| Sebelum `editPak()` | `toggleMod` / `deleteMod` (enable/disable/hapus = "edit" mod) | `gtaDeGuardEnforceForOp(OP_EDIT)` |
-| Sebelum `savePak()` | `extractToTree` / `backupMod` / `installCurrentPak` | `gtaDeGuardEnforceForOp(OP_SAVE)` / `OP_INSTALL` |
+| Sebelum `openPak()` | `GtaDeModActivity.onPakPicked` / `listPakEntries` / `loadRepackEntries` | `gtaDeGuardEnforceForOp(OP_OPEN)` + guard di awal setiap JNI |
+| Sebelum `editPak()` | `toggleMod` / `deleteMod` (enable/disable/hapus = "edit" mod) + `selectRepackEntry` / `requestRepackRemove` (edit isi `.pak`) | `gtaDeGuardEnforceForOp(OP_EDIT)` |
+| Sebelum `savePak()` | `extractToTree` / `backupMod` / `installCurrentPak` + `saveRepackTo` (tulis `.pak` hasil repack) | `gtaDeGuardEnforceForOp(OP_SAVE)` / `OP_INSTALL` |
 | Sebelum list mod | `GtaDeModInstaller.listInstalled` | `gtaDeGuardEnforceForOp(OP_LIST)` |
 | Setiap entry point native lama | `pak_jni.cpp` (`listEntries`, `extractAll`, `verifyResults`, `repackAll`) | `GuardEnforce()` di baris pertama |
 
-Catatan pemetaan: aplikasi ini tidak punya editor biner `.pak`
-(repack ditutup — lihat §8), jadi "edit `.pak`" dipetakan ke
-operasi modifikasi mod (enable/disable/hapus) dan "save `.pak`"
-dipetakan ke operasi tulis (install/backup/extract). Check-nya sama
-persis di semua titik — tidak ada operasi yang lebih longgar dari
-startup.
+Catatan pemetaan (diperbarui v1.2.0): "edit `.pak`" dan "save `.pak`"
+sekarang adalah operasi BENAR-BENAR mengedit isi `.pak` (tab Edit
+`.pak`: ganti/tambah/hapus file lalu Save `.pak` baru, dikerjakan
+`gtade_repack.cpp`), BUKAN hanya enable/disable mod. Check guard
+yang sama (Android 15+ / ARMv8+ / anti-emulator, di C++) diulang
+sebelum open, edit, dan save `.pak` — sama persis seperti di startup.
 
 ### Emulator — berlaku di mana saja
 Check yang sama jalan di HP fisik dan emulator, tanpa pengecualian.
@@ -188,7 +284,7 @@ Ketiga lapisan ini harus konsisten (semuanya sudah diubah):
 
 | Lapisan | Nilai |
 |---|---|
-| `app/build.gradle` | `minSdk 35`, `targetSdk 35`, `abiFilters 'arm64-v8a'` saja, `versionCode 6`, `versionName '1.1.0'` |
+| `app/build.gradle` | `minSdk 35`, `targetSdk 35`, `abiFilters 'arm64-v8a'` saja, `versionCode 7`, `versionName '1.2.0'` |
 | `app/src/main/cpp/CMakeLists.txt` | `FATAL_ERROR` bila `ANDROID_ABI != arm64-v8a` |
 | `scripts/build-openssl-android.sh` | OpenSSL arm64-v8a saja, API 35 |
 | CI (`.github/workflows/*.yml`) | Cache key OpenSSL `...-arm64-api35-...` |
@@ -284,7 +380,15 @@ component (visibility switching, sesuai template).
   (via `PackageManager`), versi terpasang, versi didukung, jumlah
   mod terpasang (dari folder `paks` bila grant tersedia). Tap kartu
   = buka detail game (tab Mod Terpasang untuk game itu).
-- **Tab / bottom nav:** Beranda, Buka `.pak`, Mod Terpasang.
+- **Tab / bottom nav:** Beranda, Buka `.pak`, Mod Terpasang, **Edit .pak** (BARU v1.2.0).
+- **Layar Edit .pak (repack):** tombol "Muat Daftar (Epic)" (daftar
+  isi lewat parser Epic C++ — lister prpak lama tidak bisa membaca
+  pak Epic); ketuk satu entri untuk memilihnya; "Ganti File"
+  (pilih file pengganti) / "Hapus File" / isi path + "Tambah File";
+  "Save .pak" (pilih lokasi output via SAF `CreateDocument`).
+  Status menampilkan hasil + verifikasi. Satu operasi repack per
+  save (ganti / tambah / hapus satu file); untuk edit beberapa file,
+  save lalu edit lagi file hasilnya.
 - **Layar Buka `.pak`:** tombol pilih file `.pak` via SAF (mime
   `*/*`); tampilkan nama file bebas (contoh `mod lambo.pak`),
   ukuran, hasil validasi + peringatan; tombol "Lihat Isi" (lazy)
@@ -317,16 +421,50 @@ Aplikasi ini HANYA meng-install file ke folder `paks/` — tidak berisi
 Morphe dan tidak mem-patch game. Peringatan ini tampil di atas layar
 GTA DE dan di status setelah install berhasil.
 
-### Pak Updater & repack
+### Pak Updater & repack (v1.2.0 — repack SUDAH ADA)
 - Mod `.pak` lama (pre-1.112, sebelum Nov 2024) TIDAK LANGSUNG bisa
   dipakai di GTA DE terbaru — harus dikonversi dulu dengan
   "SA DE Pak Updater 1.1.1" di PC, bukan dengan repack buta.
 - Membuat `.pak` sendiri yang benar butuh PC + Unreal Engine 4.26 +
-  UnrealPak (atau GTA DE Modding Utility / GTAModTools).
-- **Repack DITUTUP** di aplikasi ini (lihat `GtaDeRepackNotes.kt`).
-  Konfigurasi native repack yang sudah ada (zlib level 9,
-  encryptionFlag 1, keyId 52, mode 17) berorientasi PUBGM dan BELUM
-  terverifikasi untuk GTA DE UE4.26.
+  UnrealPak (atau GTA DE Modding Utility / GTAModTools) — repack di
+  aplikasi ini adalah untuk MENGEDIT `.pak` mod yang sudah ada
+  (ganti/tambah/hapus satu file), bukan membuat `.pak` dari nol
+  dari asset mentah (model `.uasset` tetap harus di-cook di PC).
+- **Repack AKTIF** di aplikasi ini sejak v1.2.0
+  (`gtade_repack.cpp`, tab Edit .pak). Format yang dipakai adalah
+  Epic/UE4.26 (magic `0x5A6F12E1`, pak versi 3..8 — GTA DE = 8).
+  JANGAN pakai `PakRepackAll` / JNI `repackAll` lama untuk GTA DE:
+  itu menulis footer PUBGM + SM4 dan SALAH untuk GTA DE.
+- Cara kerja repack (C++ saja):
+  1. Parse footer + index Epic lengkap (mount point, entri,
+     directory tree). Index terenkripsi / entri terenkripsi DITOLAK.
+  2. Payload entri yang tidak diubah disalin byte-per-byte
+     (streaming chunk 64 KB). File pengganti dikompresi sesuai
+     metode asli entri: None → mentah; Zlib → zlib level 6,
+     blok 64 KB independen (tiap blok stream zlib sendiri, seperti
+     UnrealPak); Zstd/Oodle → disimpan mentah (None) + warning.
+     Untuk operasi Tambah (tidak ada metode asli), file baru
+     disimpan mentah (None) — paling aman.
+  3. Hapus = delete record UE4 (flags bit 1, ukuran 0, tanpa
+     payload) — index entri lain tidak bergeser. Tambah = entri
+     baru di-append + dimasukkan ke directory tree; path baru
+     WAJIB di bawah mount point pak.
+  4. Index ditulis ulang dengan versi + GUID + daftar metode
+     kompresi yang SAMA seperti pak sumber (blok metode footer
+     disalin verbatim); SHA-1 index + footer dihitung ulang.
+  5. Verifikasi: `.pak` hasil dibaca ulang (parse penuh) dan
+     dibandingkan (nama, ukuran, hash, payload tidak tumpang
+     tindih dengan index). Gagal verifikasi = repack dilaporkan
+     gagal dan file output dihapus Kotlin.
+- **WAJIB diverifikasi dengan UnrealPak di PC sebelum dipakai di
+  game.** Verifikasi internal di atas membuktikan `.pak` hasil
+  konsisten dengan format yang diimplementasikan — tapi layout
+  entri/directory UE4.26 diimplementasikan dari dokumentasi format
+  tanpa build/test terhadap `.pak` GTA DE asli (lihat §11).
+  Langkahnya: di PC, buka `.pak` hasil dengan UnrealPak, pastikan
+  daftar isinya sama dan file pengganti terbaca, lalu install ke
+  folder `paks/` dan cek di game yang sudah dipatch Morphe.
+  Jangan distribusikan `.pak` hasil repack sebelum langkah ini lolos.
 
 ---
 
@@ -415,8 +553,11 @@ tambahkan signing keystore — belum dikonfigurasi di repo ini.
 tidak menjalankan git / package-manager / build / test / script di
 dalam repo). Secara khusus BELUM diverifikasi:
 - Build Gradle / CMake berhasil (termasuk sumber C++ baru
-  `gtade_*` — ada risiko kecil typo/inkonsistensi header yang hanya
-  ketahuan saat compile; baca error compiler pertama kali build).
+  `single_engine.cpp`, `single_engine_jni.cpp`, `EpicValidateFd`,
+  `EpicExtractAllFd` — ada risiko kecil typo/inkonsistensi header
+  yang hanya ketahuan saat compile; baca error compiler pertama kali
+  build). Keseimbangan kurung file C++/Kotlin yang diedit sudah
+  dicek otomatis (seimbang), tapi itu BUKAN pengganti compile.
 - APK ter-install dan gate fail-fast bekerja di HP (Android 15+,
   ARMv8) maupun penolakannya (Android 14, emulator).
 - Validasi `.pak` nyata (mis. `mod lambo.pak`, `500-porcheboxster.pak`)
@@ -428,21 +569,49 @@ dalam repo). Secara khusus BELUM diverifikasi:
   ke-strip dan bikin crash saat start.
 - Cache OpenSSL CI baru (`...-arm64-api35-...`) — run pertama akan
   build ulang OpenSSL (cache lama tidak terpakai).
+- **Single Engine v1.3.0 BELUM diverifikasi:** `EpicExtractAllFd`
+  (extract Epic None/Zlib/Zstd + SHA-1 per entri) adalah kode BARU
+  yang belum dicoba terhadap `.pak` GTA DE asli — risiko terbesar:
+  blok kompresi Zlib/Zstd yang layout-nya berbeda dari asumsi akan
+  membuat entri gagal extract (dilaporkan per entri, bukan crash).
+  Uji extract dulu pada satu `.pak` mod kecil dan bandingkan hasilnya
+  dengan UnrealPak di PC. Juga belum diuji: fallback ke jalur lama
+  bila Single Engine menolak pak PUBGM/terenkripsi, dan
+  `listEntriesSingleEngine` di `MainActivity`.
+- **Repack v1.2.0 BELUM diverifikasi terhadap `.pak` GTA DE asli:**
+  compile C++ baru (`gtade_repack.cpp`, JNI baru) belum dicoba;
+  layout entri/directory index Epic yang diimplementasikan
+  (FPakEntry v8, directory tree) belum dibuktikan dengan UnrealPak.
+  Risiko terbesar: bila satu field layout berbeda dari UnrealPak,
+  `.pak` hasil akan ditolak game walau verifikasi internal lolos
+  (parser dan writer memakai asumsi yang sama). Karena itu langkah
+  pertama setelah build adalah verifikasi UnrealPak (lihat §8).
 
 **Langkah user selanjutnya:**
 1. Build di Android Studio (lihat §10), perbaiki error compile bila
-   ada (kemungkinan besar di sekitar JNI / header C++ baru).
-2. Uji di HP fisik Android 15+ ARMv8: install, buka, pilih `.pak`
+   ada (kemungkinan besar di sekitar JNI / header C++ baru —
+   `single_engine.*`, `EpicValidateFd`, `EpicExtractAllFd`).
+2. **Verifikasi Single Engine dulu:** buka satu `.pak` mod GTA DE
+   kecil di layar utama — daftar isi harus muncul lewat Single
+   Engine (log "Berhasil (Single Engine)"), lalu extract dan
+   bandingkan hasilnya dengan UnrealPak di PC. Bila extract gagal
+   per entri, catat metode kompresinya (None/Zlib/Zstd/Oodle).
+3. **Verifikasi repack dulu dengan UnrealPak di PC:** ambil satu
+   `.pak` mod GTA DE kecil, ganti satu file tekstur kecil lewat
+   tab Edit .pak, buka `.pak` hasil dengan UnrealPak di PC,
+   pastikan daftar isi sama dan file pengganti terbaca. Bila
+   UnrealPak menolak / daftar isi rusak, JANGAN pakai `.pak`
+   hasil di game — laporkan layout mana yang salah.
+4. Uji di HP fisik Android 15+ ARMv8: install, buka, pilih `.pak`
    mod (nama bebas), validasi, install ke SA DE, cek SHA-1.
-3. Uji penolakan: emulator (harus crash dengan log
+5. Uji penolakan: emulator (harus crash dengan log
    `Emulator blocked`), HP Android 14 (harus crash
    `Unsupported Android version`).
-4. Uji Morphe: patch game, aktifkan "Load pak mods", pastikan mod
+6. Uji Morphe: patch game, aktifkan "Load pak mods", pastikan mod
    `.pak` yang di-install tampil di game.
-5. Bila semua lolos, build `release` (R8) + signing untuk distribusi.
+7. Bila semua lolos, build `release` (R8) + signing untuk distribusi.
 
-**Pekerjaan lanjutan (di luar tugas ini):** port penuh pembaca
-`.pak` Kotlin warisan (`UePak.kt`) ke C++ agar 100% logika pak di
-lib; workflow `assembleRelease` + signing di CI; tes unit untuk
-`GuardCheck()` (logika check dipisah supaya bisa diuji — JNI bridge
-tetap tipis).
+**Pekerjaan lanjutan (di luar tugas ini):** workflow
+`assembleRelease` + signing di CI; tes unit untuk `GuardCheck()`
+(logika check dipisah supaya bisa diuji — JNI bridge tetap tipis);
+uji fallback Single Engine -> jalur lama untuk pak PUBGM/terenkripsi.
