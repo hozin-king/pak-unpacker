@@ -20,6 +20,7 @@
 #include "gtade_guard.h"
 #include "gtade_games.h"
 #include "gtade_pak.h"
+#include "gtade_repack.h"
 
 namespace {
 
@@ -171,4 +172,76 @@ Java_com_hozinking_pakunpacker_NativeLib_gtaDeToggleName(JNIEnv* env, jclass, js
         return NewJsonString(env, "{\"ok\":false,\"error\":\"Nama mod tidak sesuai untuk toggle ini.\"}");
     }
     return NewJsonString(env, std::string("{\"ok\":true,\"name\":\"") + JsonEscape(out) + "\"}");
+}
+
+// === REPACK / EDIT-SAVE .pak GTA DE (gtade_repack.cpp) ===
+// Semua logika (parse index Epic, ganti/tambah/hapus, tulis .pak
+// baru, verifikasi) ada di C++. JNI di sini hanya meneruskan fd
+// dan JSON — sama seperti fungsi GTA DE lain di file ini.
+// Setiap fungsi memanggil GuardEnforce() dulu (Android 15+ /
+// ARMv8+ / anti-emulator); gagal = abort() di C++.
+// CATATAN: JNI `repackAll` lama di pak_jni.cpp (PUBGM, footer
+// 0x506E0406 + SM4) TIDAK dipakai untuk GTA DE dan TIDAK di-wire
+// ke Kotlin — repack GTA DE hanya lewat 4 fungsi di bawah ini.
+extern "C" JNIEXPORT jstring JNICALL
+Java_com_hozinking_pakunpacker_NativeLib_gtaDeRepackList(JNIEnv* env, jclass, jint fd, jlong size, jstring fileName) {
+    gtade::GuardEnforce();
+    const std::string name = JStringToStd(env, fileName);
+    // Buffer heap 16 MB: daftar isi bisa ribuan entri (JSON ~200 byte
+    // per entri) — buffer stack 256 KB akan terpotong. Batas ini
+    // cukup untuk ~80 ribu entri; index sendiri dibatasi 64 MB.
+    const size_t kBufSize = 16 * 1024 * 1024;
+    char* out = new char[kBufSize];
+    out[0] = '\0';
+    const int rc = gtade::RepackListEpicFd((int)fd, (int64_t)size, name.c_str(), out, kBufSize);
+    jstring result;
+    if (rc != 0) {
+        result = NewJsonString(env, "{\"ok\":false,\"error\":\"List isi .pak gagal (kesalahan internal).\"}");
+    } else {
+        result = NewJsonString(env, std::string(out));
+    }
+    delete[] out;
+    return result;
+}
+
+extern "C" JNIEXPORT jstring JNICALL
+Java_com_hozinking_pakunpacker_NativeLib_gtaDeRepackReplace(JNIEnv* env, jclass, jint srcFd, jlong srcSize, jstring srcName, jstring entryPath, jint replFd, jlong replSize, jint outFd) {
+    gtade::GuardEnforce();
+    const std::string src = JStringToStd(env, srcName);
+    const std::string path = JStringToStd(env, entryPath);
+    char out[8192];
+    out[0] = '\0';
+    if (gtade::RepackReplaceFd((int)srcFd, (int64_t)srcSize, src.c_str(), path.c_str(),
+                               (int)replFd, (int64_t)replSize, (int)outFd, out, sizeof(out)) != 0) {
+        return NewJsonString(env, "{\"ok\":false,\"error\":\"Repack ganti file gagal (kesalahan internal).\"}");
+    }
+    return NewJsonString(env, std::string(out));
+}
+
+extern "C" JNIEXPORT jstring JNICALL
+Java_com_hozinking_pakunpacker_NativeLib_gtaDeRepackAdd(JNIEnv* env, jclass, jint srcFd, jlong srcSize, jstring srcName, jstring entryPath, jint replFd, jlong replSize, jint outFd) {
+    gtade::GuardEnforce();
+    const std::string src = JStringToStd(env, srcName);
+    const std::string path = JStringToStd(env, entryPath);
+    char out[8192];
+    out[0] = '\0';
+    if (gtade::RepackAddFd((int)srcFd, (int64_t)srcSize, src.c_str(), path.c_str(),
+                           (int)replFd, (int64_t)replSize, (int)outFd, out, sizeof(out)) != 0) {
+        return NewJsonString(env, "{\"ok\":false,\"error\":\"Repack tambah file gagal (kesalahan internal).\"}");
+    }
+    return NewJsonString(env, std::string(out));
+}
+
+extern "C" JNIEXPORT jstring JNICALL
+Java_com_hozinking_pakunpacker_NativeLib_gtaDeRepackRemove(JNIEnv* env, jclass, jint srcFd, jlong srcSize, jstring srcName, jstring entryPath, jint outFd) {
+    gtade::GuardEnforce();
+    const std::string src = JStringToStd(env, srcName);
+    const std::string path = JStringToStd(env, entryPath);
+    char out[8192];
+    out[0] = '\0';
+    if (gtade::RepackRemoveFd((int)srcFd, (int64_t)srcSize, src.c_str(), path.c_str(),
+                              (int)outFd, out, sizeof(out)) != 0) {
+        return NewJsonString(env, "{\"ok\":false,\"error\":\"Repack hapus file gagal (kesalahan internal).\"}");
+    }
+    return NewJsonString(env, std::string(out));
 }
