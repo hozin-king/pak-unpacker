@@ -7,4 +7,11 @@
     <color name="istana_text">#FFFFFF</color>
     <color name="istana_secondary">#CBD2DA</color>
     <color name="istana_muted">#6B7280</color>
+
+    <!-- Aksen per kategori isi .pak GTA DE (v1.4.0, penampil daftar). -->
+    <color name="cat_texture">#4FC3F7</color>
+    <color name="cat_model">#BA68C8</color>
+    <color name="cat_audio">#FFD54F</color>
+    <color name="cat_script">#81C784</color>
+    <color name="cat_config">#FF8A65</color>
 </resources>
