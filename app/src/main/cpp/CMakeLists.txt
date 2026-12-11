@@ -60,7 +60,16 @@ add_library(pakunpacker SHARED
     gtade/gtade_guard.cpp
     gtade/gtade_games.cpp
     gtade/gtade_pak.cpp
+    gtade/gtade_repack.cpp
     gtade/gtade_jni.cpp
+    # SATU ENGINE (v1.3.0) — satu-satunya jalur .pak yang dipakai UI:
+    # single_engine.cpp (facade) + single_engine_jni.cpp (JNI engine*).
+    # File-file lama di atas (engine.cpp, prpak/*, pak_jni.cpp,
+    # gtade_jni.cpp) TETAP ADA di repo sebagai BACKUP dan tetap
+    # dikompilasi ke dalam SATU .so ini — tidak ada file yang dihapus.
+    # Mereka tidak dipakai jalur Single Engine.
+    gtade/single_engine.cpp
+    gtade/single_engine_jni.cpp
     prpak/Core/Cred/CredsManager.cpp
     prpak/Core/Misc/Compression.cpp
     prpak/Core/Pak/PakManager.cpp

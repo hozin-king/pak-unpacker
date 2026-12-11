@@ -154,23 +154,16 @@ Java_com_hozinking_pakunpacker_NativeLib_verifyResults(JNIEnv* env, jclass) {
 extern "C" JNIEXPORT jstring JNICALL
 Java_com_hozinking_pakunpacker_NativeLib_repackAll(JNIEnv* env, jclass, jstring refPakPath, jstring injectDir, jstring outPakPath) {
     gtade::GuardEnforce();
-    std::string refPath = JStringToStd(env, refPakPath);
-    std::string injDir = JStringToStd(env, injectDir);
-    std::string outPath = JStringToStd(env, outPakPath);
-    
+    const std::string ref = JStringToStd(env, refPakPath);
+    const std::string inject = JStringToStd(env, injectDir);
+    const std::string out = JStringToStd(env, outPakPath);
     PakRepackConfig config;
-    config.compressionMethod = 1; // ZLIB
-    config.compressionLevel = 9;
-    config.encryptionFlag = 1;
-    config.encryptionKeyId = 52;
-    config.encryptionMode = 17;
-    
     std::string error;
-    int st = PakRepackAll(refPath.c_str(), injDir.c_str(), outPath.c_str(), &config, &error);
-    
-    std::string json;
-    if (st == PAK_OK) json = "{\"ok\":true,\"message\":\"Repack berhasil\"}";
-    else json = "{\"ok\":false,\"code\":" + std::to_string(st) + ",\"error\":\"" + JsonEscape(error) + "\"}";
-    
-    return NewJsonString(env, json);
+    const int status = PakRepackAll(ref.c_str(), inject.c_str(), out.c_str(), &config, &error);
+    if (status != PAK_OK) {
+        return NewJsonString(env, "{\"ok\":false,\"code\":" + std::to_string(status) +
+            ",\"error\":\"" + JsonEscape(PakErrorString(status)) +
+            "\",\"detail\":\"" + JsonEscape(error) + "\"}");
+    }
+    return NewJsonString(env, "{\"ok\":true}");
 }
