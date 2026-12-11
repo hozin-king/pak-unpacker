@@ -56,7 +56,9 @@ object GtaDePakStream {
     fun closeFd(fd: Int) {
         if (fd < 0) return
         try {
-            android.system.Os.close(fd)
+            // Os.close() butuh FileDescriptor, bukan Int mentah — bungkus
+            // fd mentah dulu (adoptFd mengambil alih kepemilikan), lalu close().
+            ParcelFileDescriptor.adoptFd(fd).close()
         } catch (_: Throwable) {
         }
     }
