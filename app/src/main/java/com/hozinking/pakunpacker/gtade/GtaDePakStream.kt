@@ -76,7 +76,7 @@ object GtaDePakStream {
     fun sha1OfUri(context: Context, uri: Uri, size: Long): String {
         val fd = openReadFd(context, uri)
         try {
-            val json = JSONObject(NativeLib.gtaDeSha1Fd(fd, size))
+            val json = JSONObject(NativeLib.engineSha1Fd(fd, size))
             if (!json.optBoolean("ok")) error(json.optString("error", "Gagal hitung SHA-1."))
             return json.getString("sha1")
         } finally {
@@ -131,7 +131,7 @@ object GtaDePakStream {
         val srcFd = openReadFd(context, uri)
         val dstFd = openReadWriteFd(dest)
         try {
-            val json = JSONObject(NativeLib.gtaDeCopyFd(srcFd, dstFd, totalBytes))
+            val json = JSONObject(NativeLib.engineCopyFd(srcFd, dstFd, totalBytes))
             if (!json.optBoolean("ok")) {
                 dest.delete()
                 error(json.optString("error", "Copy gagal."))

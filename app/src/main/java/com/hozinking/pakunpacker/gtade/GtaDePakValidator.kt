@@ -122,11 +122,11 @@ object GtaDePakValidator {
         }
 
         // Guard diulang sebelum operasi (C++ — gagal = crash total).
-        NativeLib.gtaDeGuardEnforceForOp(NativeLib.OP_OPEN)
+        NativeLib.engineGuardEnforceForOp(NativeLib.OP_OPEN)
 
         val fd = GtaDePakStream.openReadFd(context, uri)
         try {
-            val json = JSONObject(NativeLib.gtaDeValidatePakFd(fd, size, fileName))
+            val json = JSONObject(NativeLib.engineValidatePakFd(fd, size, fileName))
             val status = when (json.optString("status")) {
                 "VALID" -> Status.VALID
                 "VALID_WITH_WARNINGS" -> Status.VALID_WITH_WARNINGS

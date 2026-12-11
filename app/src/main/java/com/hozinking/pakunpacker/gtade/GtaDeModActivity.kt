@@ -43,11 +43,19 @@ import java.io.File
  *
  * Alur 1-tap: pilih file (1 tap) -> pilih game (1 tap) -> install (1 tap).
  * Nama file .pak bebas (filename-agnostic) — contoh: mod lambo.pak.
+ *
+ * Tab Edit .pak (repack): pilih .pak di tab Buka -> tab Edit ->
+ * "Muat Daftar (Epic)" -> ketuk satu entri -> "Ganti File" (atau
+ * "Hapus File" / isi path + "Tambah File") -> "Save .pak" (pilih
+ * lokasi output via SAF). Repack dikerjakan C++ (gtade_repack.cpp,
+ * format Epic/UE4.26) + verifikasi baca-ulang; Kotlin hanya
+ * meneruskan Uri/fd dan menampilkan hasil.
  */
 class GtaDeModActivity : AppCompatActivity() {
 
     private lateinit var binding: ActivityGtaDeModBinding
     private val adapter = EntriesAdapter()
+    private val repackAdapter = EntriesAdapter()
 
     private var selectedGame: GtaDeGame? = null
     private var currentPakUri: Uri? = null
@@ -58,6 +66,17 @@ class GtaDeModActivity : AppCompatActivity() {
     private var allEntries: List<PakEntry> = emptyList()
     private var backupFolderUri: Uri? = null
     private var isWorking = false
+
+    // ---------- State Edit / Repack (.pak) ----------
+    // Repack dikerjakan C++ (gtade_repack.cpp, format Epic/UE4.26).
+    // Kotlin hanya menyimpan operasi yang tertunda sampai user menekan
+    // "Save .pak" — tidak ada logika repack di sini.
+    private var repackEntries: List<PakEntry> = emptyList()
+    private var selectedRepackEntry: PakEntry? = null
+    private var pendingRepackOp: String? = null  // "replace" | "add" | "remove"
+    private var pendingRepackPath: String? = null
+    private var pendingReplUri: Uri? = null
+    private var pendingReplName: String? = null
 
     private val pickPakLauncher =
         registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
@@ -118,22 +137,79 @@ class GtaDeModActivity : AppCompatActivity() {
             toast("Folder backup dipilih.")
         }
 
+    // ---------- Launcher Edit / Repack ----------
+    private val pickReplacementLauncher =
+        registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+            if (uri == null) return@registerForActivityResult
+            val entry = selectedRepackEntry ?: return@registerForActivityResult
+            pendingRepackOp = "replace"
+            pendingRepackPath = entry.name
+            pendingReplUri = uri
+            pendingReplName = SafHelper.queryNameAndSize(this, uri).first
+                ?: uri.lastPathSegment ?: "file pengganti"
+            refreshRepackState()
+        }
+
+    private val pickAddFileLauncher =
+        registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+            if (uri == null) return@registerForActivityResult
+            val path = binding.etRepackAddPath.text?.toString()?.trim().orEmpty()
+            if (path.isEmpty()) {
+                toast("Isi dulu path file baru di dalam .pak (contoh: /Game/SanAndreas/Textures/x.uasset).")
+                return@registerForActivityResult
+            }
+            pendingRepackOp = "add"
+            pendingRepackPath = path
+            pendingReplUri = uri
+            pendingReplName = SafHelper.queryNameAndSize(this, uri).first
+                ?: uri.lastPathSegment ?: "file pengganti"
+            refreshRepackState()
+        }
+
+    private val pickRepackOutputLauncher =
+        registerForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
+            if (uri == null) return@registerForActivityResult
+            saveRepackTo(uri)
+        }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         // Fail-fast di C++ SEBELUM UI apa pun dimuat (Application sudah
         // melakukannya juga; diulang di sini supaya layar ini tidak bisa
         // dibuka tanpa guard).
-        NativeLib.gtaDeGuardEnforce()
+        NativeLib.engineGuardEnforce()
         binding = ActivityGtaDeModBinding.inflate(layoutInflater)
         setContentView(binding.root)
         binding.tvMorpheWarning.text = GtaDeRepackNotes.MORPHE_TEXT
 
         binding.rvPakEntriesGta.layoutManager = LinearLayoutManager(this)
         binding.rvPakEntriesGta.adapter = adapter
+        binding.rvRepackEntriesGta.layoutManager = LinearLayoutManager(this)
+        binding.rvRepackEntriesGta.adapter = repackAdapter
+        repackAdapter.onItemClick = { entry -> selectRepackEntry(entry) }
 
         binding.btnTabHome.setOnClickListener { showTab(0) }
         binding.btnTabOpen.setOnClickListener { showTab(1) }
         binding.btnTabInstalled.setOnClickListener { showTab(2) }
+        binding.btnTabEdit.setOnClickListener { showTab(3) }
+
+        // ---------- Tab Edit / Repack ----------
+        binding.btnRepackLoadGta.setOnClickListener { if (!isWorking) loadRepackEntries() }
+        binding.btnRepackReplaceGta.setOnClickListener {
+            if (!isWorking && selectedRepackEntry != null) pickReplacementLauncher.launch(arrayOf("*/*"))
+        }
+        binding.btnRepackDeleteGta.setOnClickListener {
+            if (!isWorking && selectedRepackEntry != null) requestRepackRemove()
+        }
+        binding.btnRepackAddGta.setOnClickListener {
+            if (!isWorking) pickAddFileLauncher.launch(arrayOf("*/*"))
+        }
+        binding.btnRepackSaveGta.setOnClickListener {
+            if (!isWorking && pendingRepackOp != null) {
+                val suggested = (currentPakName ?: "mod.pak").removeSuffix(".pak") + "-edited.pak"
+                pickRepackOutputLauncher.launch(suggested)
+            }
+        }
 
         binding.cardGta3.setOnClickListener { openGameDetail(GtaDeGame.GTA_III) }
         binding.cardGtaVc.setOnClickListener { openGameDetail(GtaDeGame.GTA_VC) }
@@ -176,13 +252,16 @@ class GtaDeModActivity : AppCompatActivity() {
         binding.sectionHome.visibility = if (tab == 0) View.VISIBLE else View.GONE
         binding.sectionOpen.visibility = if (tab == 1) View.VISIBLE else View.GONE
         binding.sectionInstalled.visibility = if (tab == 2) View.VISIBLE else View.GONE
+        binding.sectionEdit.visibility = if (tab == 3) View.VISIBLE else View.GONE
         val teal = getColor(com.hozinking.pakunpacker.R.color.istana_teal)
         val muted = getColor(com.hozinking.pakunpacker.R.color.istana_muted)
         binding.btnTabHome.setBackgroundColor(if (tab == 0) teal else muted)
         binding.btnTabOpen.setBackgroundColor(if (tab == 1) teal else muted)
         binding.btnTabInstalled.setBackgroundColor(if (tab == 2) teal else muted)
+        binding.btnTabEdit.setBackgroundColor(if (tab == 3) teal else muted)
         if (tab == 0) refreshHome()
         if (tab == 2) refreshInstalled()
+        if (tab == 3) refreshRepackState()
     }
 
     // ---------- Beranda ----------
@@ -234,7 +313,7 @@ class GtaDeModActivity : AppCompatActivity() {
 
     private fun onPakPicked(uri: Uri) {
         // Guard diulang sebelum BUKA .pak (C++).
-        NativeLib.gtaDeGuardEnforceForOp(NativeLib.OP_OPEN)
+        NativeLib.engineGuardEnforceForOp(NativeLib.OP_OPEN)
         currentPakUri = uri
         val (name, size) = SafHelper.queryNameAndSize(this, uri)
         currentPakName = name ?: uri.lastPathSegment ?: "file.pak"
@@ -279,7 +358,7 @@ class GtaDeModActivity : AppCompatActivity() {
     private fun listPakEntries() {
         val uri = currentPakUri ?: return
         // Guard diulang sebelum LIST isi .pak (C++).
-        NativeLib.gtaDeGuardEnforceForOp(NativeLib.OP_OPEN)
+        NativeLib.engineGuardEnforceForOp(NativeLib.OP_OPEN)
         isWorking = true
         binding.progressPakGta.visibility = View.VISIBLE
         binding.tvProgressPakGta.text = "Membaca index pak…"
@@ -330,7 +409,7 @@ class GtaDeModActivity : AppCompatActivity() {
     private fun extractToTree(outTreeUri: Uri) {
         val uri = currentPakUri ?: return
         // Guard diulang sebelum SAVE (extract menulis file) — C++.
-        NativeLib.gtaDeGuardEnforceForOp(NativeLib.OP_SAVE)
+        NativeLib.engineGuardEnforceForOp(NativeLib.OP_SAVE)
         isWorking = true
         binding.progressPakGta.visibility = View.VISIBLE
         binding.tvProgressPakGta.text = "Extract…"
@@ -353,6 +432,130 @@ class GtaDeModActivity : AppCompatActivity() {
                     isWorking = false
                     binding.progressPakGta.visibility = View.GONE
                     binding.tvProgressPakGta.text = "Extract gagal: ${t.message}"
+                }
+            }
+        }
+    }
+
+    // ---------- Edit / Repack .pak (C++ gtade_repack.cpp) ----------
+
+    private fun loadRepackEntries() {
+        val uri = currentPakUri ?: run {
+            toast("Pilih dulu file .pak di tab Buka .pak.")
+            return
+        }
+        // Guard diulang sebelum BUKA / LIST isi .pak (C++).
+        NativeLib.engineGuardEnforceForOp(NativeLib.OP_OPEN)
+        isWorking = true
+        binding.progressRepackGta.visibility = View.VISIBLE
+        binding.tvRepackProgressGta.text = "Membaca index Epic…"
+        lifecycleScope.launch(Dispatchers.IO) {
+            try {
+                val entries = GtaDeRepack.listEpic(
+                    this@GtaDeModActivity, uri, currentPakSize,
+                    currentPakName ?: "file.pak", cachedFile,
+                )
+                repackEntries = entries
+                selectedRepackEntry = null
+                withContext(Dispatchers.Main) {
+                    isWorking = false
+                    binding.progressRepackGta.visibility = View.GONE
+                    binding.tvRepackProgressGta.text = ""
+                    repackAdapter.submitList(entries)
+                    binding.tvRepackCountGta.text = "${entries.size} file di dalam .pak (Epic)"
+                    binding.tvRepackStatusGta.text =
+                        "Daftar dimuat. Ketuk satu file untuk memilihnya, lalu Ganti / Hapus."
+                    refreshRepackState()
+                }
+            } catch (t: Throwable) {
+                withContext(Dispatchers.Main) {
+                    isWorking = false
+                    binding.progressRepackGta.visibility = View.GONE
+                    binding.tvRepackProgressGta.text = "Gagal baca isi (Epic): ${t.message}"
+                }
+            }
+        }
+    }
+
+    private fun selectRepackEntry(entry: PakEntry) {
+        selectedRepackEntry = entry
+        pendingRepackOp = null
+        pendingRepackPath = null
+        pendingReplUri = null
+        pendingReplName = null
+        binding.tvRepackSelectedGta.text = "Dipilih: ${entry.name}"
+        refreshRepackState()
+    }
+
+    private fun requestRepackRemove() {
+        val entry = selectedRepackEntry ?: return
+        pendingRepackOp = "remove"
+        pendingRepackPath = entry.name
+        pendingReplUri = null
+        pendingReplName = null
+        refreshRepackState()
+    }
+
+    private fun refreshRepackState() {
+        val hasPak = currentPakUri != null
+        val validationOk = currentValidation?.status == GtaDePakValidator.Status.VALID ||
+            currentValidation?.status == GtaDePakValidator.Status.VALID_WITH_WARNINGS
+        binding.btnRepackLoadGta.isEnabled = hasPak && validationOk && !isWorking
+        binding.btnRepackReplaceGta.isEnabled = selectedRepackEntry != null && !isWorking
+        binding.btnRepackDeleteGta.isEnabled = selectedRepackEntry != null && !isWorking
+        binding.btnRepackAddGta.isEnabled = hasPak && validationOk && !isWorking
+        binding.btnRepackSaveGta.isEnabled = pendingRepackOp != null && !isWorking
+        val opText = when (pendingRepackOp) {
+            "replace" -> "Siap save: GANTI '${pendingRepackPath}' dengan file '${pendingReplName}'."
+            "add" -> "Siap save: TAMBAH '${pendingRepackPath}' dari file '${pendingReplName}'."
+            "remove" -> "Siap save: HAPUS '${pendingRepackPath}' dari .pak (jadi delete record)."
+            else -> "Belum ada operasi repack yang tertunda."
+        }
+        binding.tvRepackPendingGta.text = opText
+        if (!hasPak) {
+            binding.tvRepackStatusGta.text = "Pilih dulu file .pak di tab Buka .pak."
+        }
+    }
+
+    private fun saveRepackTo(outUri: Uri) {
+        val srcUri = currentPakUri ?: return
+        val op = pendingRepackOp ?: return
+        val path = pendingRepackPath ?: return
+        // Guard diulang sebelum SAVE .pak (C++).
+        NativeLib.engineGuardEnforceForOp(NativeLib.OP_SAVE)
+        isWorking = true
+        binding.progressRepackGta.visibility = View.VISIBLE
+        binding.tvRepackProgressGta.text = "Repack… menulis .pak baru + verifikasi."
+        val replUri = pendingReplUri
+        val replSize = if (replUri != null) {
+            SafHelper.queryNameAndSize(this, replUri).second
+        } else {
+            0L
+        }
+        lifecycleScope.launch(Dispatchers.IO) {
+            try {
+                val result = GtaDeRepack.run(
+                    this@GtaDeModActivity, srcUri, currentPakSize,
+                    currentPakName ?: "file.pak", op, path, replUri, replSize, outUri,
+                )
+                withContext(Dispatchers.Main) {
+                    isWorking = false
+                    binding.progressRepackGta.visibility = View.GONE
+                    binding.tvRepackProgressGta.text = result.message +
+                        " File hasil tersimpan di lokasi yang kamu pilih — " +
+                        "install file itu seperti mod .pak biasa (tab Buka .pak → Install)."
+                    pendingRepackOp = null
+                    pendingRepackPath = null
+                    pendingReplUri = null
+                    pendingReplName = null
+                    refreshRepackState()
+                }
+            } catch (t: Throwable) {
+                withContext(Dispatchers.Main) {
+                    isWorking = false
+                    binding.progressRepackGta.visibility = View.GONE
+                    binding.tvRepackProgressGta.text = "Repack gagal: ${t.message}"
+                    refreshRepackState()
                 }
             }
         }
@@ -396,7 +599,7 @@ class GtaDeModActivity : AppCompatActivity() {
         val uri = currentPakUri ?: return
         val info = currentValidation?.info ?: return
         // Guard diulang sebelum SAVE / INSTALL (C++).
-        NativeLib.gtaDeGuardEnforceForOp(NativeLib.OP_INSTALL)
+        NativeLib.engineGuardEnforceForOp(NativeLib.OP_INSTALL)
         isWorking = true
         binding.btnInstallGta.isEnabled = false
         binding.progressInstallGta.visibility = View.VISIBLE
@@ -505,7 +708,7 @@ class GtaDeModActivity : AppCompatActivity() {
 
     private fun toggleMod(game: GtaDeGame, mod: GtaDeModInstaller.InstalledMod) {
         // Guard diulang sebelum EDIT (C++).
-        NativeLib.gtaDeGuardEnforceForOp(NativeLib.OP_EDIT)
+        NativeLib.engineGuardEnforceForOp(NativeLib.OP_EDIT)
         lifecycleScope.launch(Dispatchers.IO) {
             val ok = runCatching {
                 GtaDeModInstaller.setEnabled(this@GtaDeModActivity, game, mod, !mod.enabled)
@@ -520,7 +723,7 @@ class GtaDeModActivity : AppCompatActivity() {
 
     private fun deleteMod(game: GtaDeGame, mod: GtaDeModInstaller.InstalledMod) {
         // Guard diulang sebelum EDIT (C++).
-        NativeLib.gtaDeGuardEnforceForOp(NativeLib.OP_EDIT)
+        NativeLib.engineGuardEnforceForOp(NativeLib.OP_EDIT)
         lifecycleScope.launch(Dispatchers.IO) {
             val ok = runCatching { GtaDeModInstaller.delete(this@GtaDeModActivity, mod) }
                 .getOrDefault(false)
@@ -540,7 +743,7 @@ class GtaDeModActivity : AppCompatActivity() {
             return
         }
         // Guard diulang sebelum SAVE (backup menulis file) — C++.
-        NativeLib.gtaDeGuardEnforceForOp(NativeLib.OP_SAVE)
+        NativeLib.engineGuardEnforceForOp(NativeLib.OP_SAVE)
         lifecycleScope.launch(Dispatchers.IO) {
             try {
                 GtaDeModInstaller.backup(this@GtaDeModActivity, mod, folder)

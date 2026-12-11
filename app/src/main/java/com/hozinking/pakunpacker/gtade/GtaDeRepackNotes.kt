@@ -1,51 +1,56 @@
 package com.hozinking.pakunpacker.gtade
 
 /**
- * Catatan repack — FAIL-CLOSED, HANYA DOKUMENTASI, tanpa kode aktif.
+ * Catatan repack — REPACK GTA DE SUDAH DIAKTIFKAN (v1.2.0).
  *
- * Kenapa file ini tidak berisi implementasi repack:
- * - Engine native sudah punya PakRepackAll / PakRepackConfig dan JNI
- *   Java_com_hozinking_pakunpacker_NativeLib_repackAll, tapi TIDAK
- *   di-wire ke Kotlin (tidak ada wrapper repackAll di NativeLib.kt).
- *   Sengaja begitu: konfigurasi native itu (compressionMethod 1=zlib,
- *   level 9, encryptionFlag 1, keyId 52, mode 17) berorientasi PUBGM,
- *   BELUM terverifikasi untuk GTA DE (UE4.26).
- * - Membuat JNI class baru dengan nama lain akan CRASH: nama symbol
- *   JNI harus persis Java_com_hozinking_pakunpacker_NativeLib_repackAll.
- *   Satu-satunya wiring yang aman adalah SATU BARIS di NativeLib.kt
- *   yang sudah ada:
+ * Repack GTA DE diimplementasikan di C++ (`gtade_repack.cpp`, format
+ * Epic/UE4.26) dan di-wire ke Kotlin lewat `GtaDeRepack.kt` +
+ * `NativeLib.gtaDeRepackList/Replace/Add/Remove`. Tab "Edit .pak" di
+ * `GtaDeModActivity` adalah UI-nya.
  *
- *       external fun repackAll(pakPath: String, outDir: String): String
+ * Yang TETAP DINONAKTIFKAN (v1.3.0, Single Engine) — BUKAN dihapus:
+ * - JNI `repackAll` lama di `pak_jni.cpp` (`PakRepackAll`) — itu
+ *   menulis footer PUBGM (magic 0x506E0406) + enkripsi SM4, format
+ *   yang SALAH untuk GTA DE. Sejak v1.3.0 fungsinya mengembalikan
+ *   error dan TIDAK memanggil PakRepackAll; implementasi
+ *   PakRepackAll di engine.cpp tetap ada sebagai backup di repo,
+ *   tidak dihapus. Repack GTA DE hanya lewat Single Engine
+ *   (engineRepackReplace/Add/Remove).
+ * - Repack GTA DE di-wire ke Kotlin lewat `GtaDeRepack.kt` +
+ *   `SingleEngine` (v1.3.0, sebelumnya `NativeLib.gtaDeRepack*` —
+ *   fungsi lama itu tetap ada di NativeLib.kt sebagai backup).
  *
- *   — dan itu pun TIDAK BOLEH diaktifkan tanpa verifikasi dulu.
+ * Batasan repack GTA DE (lihat DESIGN-GTA-DE.md §8):
+ * - Hanya pak Epic standar versi 3..8 (GTA DE = versi 8). Pak
+ *   terenkripsi (index/entri) ditolak.
+ * - Versi pak, mount point, GUID, dan daftar metode kompresi
+ *   dipertahankan dari pak sumber.
+ * - File pengganti: metode asli None -> mentah; Zlib -> zlib
+ *   level 6 blok 64 KB independen; Zstd/Oodle -> disimpan mentah
+ *   (None) dengan warning (zstd di repo ini hanya decompress,
+ *   Oodle dilarang).
+ * - .pak hasil SELALU diverifikasi di C++ (parse ulang + SHA-1)
+ *   sebelum sukses dilaporkan — tapi itu verifikasi internal.
+ *   SEBELUM dipakai di game, verifikasi dulu dengan UnrealPak di
+ *   PC terhadap .pak GTA DE asli (lihat DESIGN-GTA-DE.md §8).
  *
  * Peringatan versi .pak (wajib dibaca sebelum repack apa pun):
  * - Mod .pak lama (pre-1.112, sebelum Nov 2024) TIDAK LANGSUNG bisa
  *   dipakai di GTA DE terbaru — harus dikonversi dulu dengan
  *   "SA DE Pak Updater 1.1.1" (alat PC), bukan dengan repack buta.
  *   Repack buta terhadap pak lama = pak rusak / game crash.
- * - Membuat .pak mod sendiri yang benar butuh PC + Unreal Engine
- *   4.26 + UnrealPak (atau GTA DE Modding Utility / GTAModTools),
- *   lalu cook + repack di PC. Bukan dari HP.
  * - Stock GTA DE TIDAK memuat folder paks/ sendiri. Mod .pak baru
  *   aktif bila game dipatch Morphe ("Load pak mods"). Aplikasi ini
  *   TIDAK berisi Morphe dan TIDAK mem-patch game.
- *
- * Jadi: repack tetap DITUTUP di aplikasi ini sampai ada verifikasi
- * terpisah. File ini hanya catatan agar keputusan itu tidak hilang.
- *
- * Catatan guard: simbol JNI repackAll yang sudah ada tetap dijaga
- * fail-fast gate C++ (gtade_guard.cpp) di pak_jni.cpp, sama seperti
- * entry point native lain. Tidak ada jalur repack dari UI.
  */
 object GtaDeRepackNotes {
 
     /** Teks peringatan yang ditampilkan di UI (Bahasa Indonesia). */
     const val WARNING_TEXT: String =
-        "Repack TIDAK tersedia di aplikasi ini. " +
+        "Repack GTA DE aktif (format Epic/UE4.26, versi pak dipertahankan). " +
             "Mod .pak lama (sebelum update 1.112 / Nov 2024) harus dikonversi " +
             "dulu dengan SA DE Pak Updater 1.1.1 di PC — jangan repack buta. " +
-            "Membuat .pak baru butuh PC + Unreal Engine 4.26 + UnrealPak."
+            "Verifikasi .pak hasil dengan UnrealPak di PC sebelum dipakai di game."
 
     /** Pesan Morphe — syarat mutlak agar mod .pak aktif di game. */
     const val MORPHE_TEXT: String =

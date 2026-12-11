@@ -43,14 +43,14 @@ object GtaDeModInstaller {
 
     /** Nama file tujuan — KEPUTUSAN DI C++ (gtade_pak.cpp::SafeTargetName). */
     fun safeTargetFileName(raw: String): String {
-        val json = JSONObject(NativeLib.gtaDeSafeTargetName(raw))
+        val json = JSONObject(NativeLib.engineSafeTargetName(raw))
         if (!json.optBoolean("ok")) error(json.optString("error", "Nama file tidak aman."))
         return json.getString("name")
     }
 
     /** Nama setelah toggle — KEPUTUSAN DI C++ (gtade_pak.cpp::ToggleName). */
     fun toggleFileName(name: String, enable: Boolean): String {
-        val json = JSONObject(NativeLib.gtaDeToggleName(name, enable))
+        val json = JSONObject(NativeLib.engineToggleName(name, enable))
         if (!json.optBoolean("ok")) error(json.optString("error", "Nama mod tidak sesuai."))
         return json.getString("name")
     }
@@ -61,7 +61,7 @@ object GtaDeModInstaller {
      * Classic (pesan jelas) atau bukan DE.
      */
     fun requireDeGame(packageName: String): GtaDeGame {
-        val json = JSONObject(NativeLib.gtaDeCheckTargetPackage(packageName))
+        val json = JSONObject(NativeLib.engineCheckTargetPackage(packageName))
         if (!json.optBoolean("ok")) {
             error(json.optString("error", "Package bukan GTA DE resmi."))
         }
@@ -152,7 +152,7 @@ object GtaDeModInstaller {
      * Guard C++ diulang sebelum list. List kosong bila belum ada grant.
      */
     fun listInstalled(context: Context, game: GtaDeGame): List<InstalledMod> {
-        NativeLib.gtaDeGuardEnforceForOp(NativeLib.OP_LIST)
+        NativeLib.engineGuardEnforceForOp(NativeLib.OP_LIST)
         val folder = paksFolder(context, game) ?: return emptyList()
         val out = ArrayList<InstalledMod>()
         for (f in folder.listFiles()) {
@@ -187,7 +187,7 @@ object GtaDeModInstaller {
         overwrite: Boolean = false,
         onProgress: ((copied: Long, total: Long) -> Unit)? = null,
     ): Uri {
-        NativeLib.gtaDeGuardEnforceForOp(NativeLib.OP_INSTALL)
+        NativeLib.engineGuardEnforceForOp(NativeLib.OP_INSTALL)
         requireDeGame(game.packageName)
         val folder = paksFolder(context, game)
             ?: error(
@@ -220,7 +220,7 @@ object GtaDeModInstaller {
         val srcFd = GtaDePakStream.openReadFd(context, sourceUri)
         val dstFd = GtaDePakStream.openWriteFd(context, target.uri)
         try {
-            val json = JSONObject(NativeLib.gtaDeCopyFd(srcFd, dstFd, sourceSize))
+            val json = JSONObject(NativeLib.engineCopyFd(srcFd, dstFd, sourceSize))
             if (!json.optBoolean("ok")) {
                 runCatching { DocumentsContract.deleteDocument(context.contentResolver, target.uri) }
                 error(json.optString("error", "Install gagal di tengah copy."))
@@ -252,7 +252,7 @@ object GtaDeModInstaller {
      * Fallback: copy via native + delete bila rename ditolak perangkat.
      */
     fun setEnabled(context: Context, game: GtaDeGame, mod: InstalledMod, enable: Boolean): Boolean {
-        NativeLib.gtaDeGuardEnforceForOp(NativeLib.OP_EDIT)
+        NativeLib.engineGuardEnforceForOp(NativeLib.OP_EDIT)
         val targetName = toggleFileName(mod.name, enable)
         val renamed = try {
             DocumentsContract.renameDocument(context.contentResolver, mod.uri, targetName)
@@ -265,7 +265,7 @@ object GtaDeModInstaller {
         val srcFd = GtaDePakStream.openReadFd(context, mod.uri)
         val dstFd = GtaDePakStream.openWriteFd(context, copy.uri)
         return try {
-            val json = JSONObject(NativeLib.gtaDeCopyFd(srcFd, dstFd, mod.size))
+            val json = JSONObject(NativeLib.engineCopyFd(srcFd, dstFd, mod.size))
             if (!json.optBoolean("ok")) {
                 runCatching { DocumentsContract.deleteDocument(context.contentResolver, copy.uri) }
                 return false
@@ -283,7 +283,7 @@ object GtaDeModInstaller {
 
     /** Hapus mod terpasang. */
     fun delete(context: Context, mod: InstalledMod): Boolean {
-        NativeLib.gtaDeGuardEnforceForOp(NativeLib.OP_EDIT)
+        NativeLib.engineGuardEnforceForOp(NativeLib.OP_EDIT)
         return try {
             DocumentsContract.deleteDocument(context.contentResolver, mod.uri)
         } catch (_: Throwable) {
@@ -301,7 +301,7 @@ object GtaDeModInstaller {
         backupFolderUri: Uri,
         onProgress: ((copied: Long, total: Long) -> Unit)? = null,
     ): Uri {
-        NativeLib.gtaDeGuardEnforceForOp(NativeLib.OP_SAVE)
+        NativeLib.engineGuardEnforceForOp(NativeLib.OP_SAVE)
         val folder = DocumentFile.fromTreeUri(context, backupFolderUri)
             ?: error("Folder backup tidak bisa dibuka.")
         val existing = folder.findFile(mod.name)
@@ -311,7 +311,7 @@ object GtaDeModInstaller {
         val srcFd = GtaDePakStream.openReadFd(context, mod.uri)
         val dstFd = GtaDePakStream.openWriteFd(context, target.uri)
         try {
-            val json = JSONObject(NativeLib.gtaDeCopyFd(srcFd, dstFd, mod.size))
+            val json = JSONObject(NativeLib.engineCopyFd(srcFd, dstFd, mod.size))
             if (!json.optBoolean("ok")) {
                 runCatching { DocumentsContract.deleteDocument(context.contentResolver, target.uri) }
                 error(json.optString("error", "Backup gagal."))

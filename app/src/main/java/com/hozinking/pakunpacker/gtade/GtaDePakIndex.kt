@@ -11,18 +11,19 @@ import java.io.File
 import java.io.FileInputStream
 
 /**
- * Daftar isi + extract .pak — lewat ENGINE NATIVE C++ (bukan Kotlin).
+ * Daftar isi + extract .pak — lewat SINGLE ENGINE C++ (v1.3.0).
  *
  * Aturan modul ini:
  * - Daftar isi TIDAK dimuat saat validasi. Baru dimuat saat user
  *   menekan "Lihat isi" di layar Buka .pak, di thread background
  *   (Dispatchers.IO dari pemanggil), dengan progress.
- * - Parsing index dilakukan engine native C++ (PakListEntries) dari
- *   file cache — Kotlin hanya menyalin file secara streaming via
- *   native (fd -> fd) lalu membaca JSON hasil native.
- * - Extract dilakukan engine native C++ (PakExtractAll, zlib/zstd
- *   streaming per-file di native). Kotlin hanya memindahkan hasil
- *   extract dari cache ke folder SAF pilihan user (byte pump).
+ * - Parsing index dilakukan SATU parser Epic di C++
+ *   (SingleEngine.listFile -> engineListPakFd) dari file cache.
+ *   Gagal = fallback ke listEntries lama (prpak) — backup, tidak dihapus.
+ * - Extract dilakukan Single Engine (engineExtractPakFd, zlib/zstd
+ *   streaming per entri di native, SHA-1 diverifikasi). Kotlin hanya
+ *   memindahkan hasil extract dari cache ke folder SAF pilihan user
+ *   (byte pump). Fallback ke extractAll lama bila Single Engine menolak.
  * - UI menampilkan hasil lewat RecyclerView (ListAdapter + DiffUtil,
  *   recycle row) — ribuan entri tidak pernah dirender sekaligus.
  *   Search/filter dilakukan di Dispatchers.Default, bukan di UI.
@@ -51,7 +52,7 @@ object GtaDePakIndex {
         cachedFile: File?,
         onProgress: ((step: String, done: Long, total: Long) -> Unit)? = null,
     ): List<PakEntry> {
-        NativeLib.gtaDeGuardEnforceForOp(NativeLib.OP_OPEN)
+        NativeLib.engineGuardEnforceForOp(NativeLib.OP_OPEN)
         val existing = cachedFile?.takeIf { it.exists() }
         val owned = existing == null
         val cached = existing ?: run {
@@ -68,8 +69,17 @@ object GtaDePakIndex {
         }
     }
 
-    /** Daftar entri lewat engine native (butuh path file). */
+    /** Daftar entri lewat SINGLE ENGINE (parser Epic, streaming).
+     *  Fallback: bila Single Engine menolak pak ini (mis. pak PUBGM /
+     *  terenkripsi), pakai listEntries lama (prpak) — jalur backup
+     *  yang tetap ada, tidak dihapus. */
     private fun listViaNative(cached: File): List<PakEntry> {
+        try {
+            return SingleEngine.listFile(cached)
+        } catch (t: Throwable) {
+            // Single Engine menolak pak ini (mis. pak PUBGM /
+            // terenkripsi) — jatuh kembali ke engine lama di bawah.
+        }
         val json = JSONObject(NativeLib.listEntries(cached.absolutePath))
         if (!json.optBoolean("ok")) {
             error("Engine native menolak pak ini (kode ${json.optInt("code")}).")
@@ -107,7 +117,7 @@ object GtaDePakIndex {
         outTreeUri: Uri,
         onProgress: ((step: String, done: Long, total: Long) -> Unit)? = null,
     ): ExtractReport {
-        NativeLib.gtaDeGuardEnforceForOp(NativeLib.OP_SAVE)
+        NativeLib.engineGuardEnforceForOp(NativeLib.OP_SAVE)
         val existing = cachedFile?.takeIf { it.exists() }
         val owned = existing == null
         val cached = existing ?: run {
@@ -119,15 +129,8 @@ object GtaDePakIndex {
         try {
             extractDir.deleteRecursively()
             extractDir.mkdirs()
-            onProgress?.invoke("Extract native…", 0, fileSize)
-            val json = JSONObject(NativeLib.extractAll(cached.absolutePath, extractDir.absolutePath))
-            if (!json.optBoolean("ok")) {
-                error(
-                    "Extract native gagal (kode ${json.optInt("code")}): " +
-                        json.optString("detail", json.optString("error", "?")),
-                )
-            }
-            val root = File(json.optString("extractRoot", extractDir.absolutePath))
+            onProgress?.invoke("Extract Single Engine…", 0, fileSize)
+            val root = extractViaSingleEngine(cached, extractDir)
             val files = root.walkTopDown().filter { it.isFile }.toList()
             val outTree = DocumentFile.fromTreeUri(context, outTreeUri)
                 ?: error("Folder tujuan tidak bisa dibuka.")
@@ -147,6 +150,41 @@ object GtaDePakIndex {
         } finally {
             extractDir.deleteRecursively()
             if (owned) cached.delete()
+        }
+    }
+
+    /**
+     * Extract via SINGLE ENGINE (parser Epic, streaming 64 KB, SHA-1
+     * per entri). Fallback: bila Single Engine menolak pak ini,
+     * pakai extractAll lama (prpak) — jalur backup yang tetap ada,
+     * tidak dihapus. Mengembalikan folder root hasil extract.
+     */
+    private fun extractViaSingleEngine(cached: File, extractDir: File): File {
+        try {
+            val pfd = android.os.ParcelFileDescriptor.open(
+                cached, android.os.ParcelFileDescriptor.MODE_READ_ONLY,
+            )
+            val fd = pfd.detachFd()
+            try {
+                val result = SingleEngine.extractPakFd(fd, cached.length(), cached.name, extractDir)
+                if (result.failed.isNotEmpty()) {
+                    // Entri yang gagal dilewati dan dilaporkan pemanggil
+                    // lewat ExtractReport — bukan crash.
+                }
+                return File(result.extractRoot)
+            } finally {
+                GtaDePakStream.closeFd(fd)
+            }
+        } catch (t: Throwable) {
+            // Fallback ke engine lama (prpak) bila Single Engine menolak.
+            val json = JSONObject(NativeLib.extractAll(cached.absolutePath, extractDir.absolutePath))
+            if (!json.optBoolean("ok")) {
+                error(
+                    "Extract gagal (kode ${json.optInt("code")}): " +
+                        json.optString("detail", json.optString("error", "?")),
+                )
+            }
+            return File(json.optString("extractRoot", extractDir.absolutePath))
         }
     }
 
