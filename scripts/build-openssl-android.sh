@@ -1,5 +1,10 @@
 #!/usr/bin/env bash
-# Build OpenSSL libcrypto.a for Android (arm64-v8a + armeabi-v7a).
+# Build OpenSSL libcrypto.a for Android (arm64-v8a ONLY, 64-bit ARMv8+).
+#
+# 64-bit only: armeabi-v7a (32-bit) DIHAPUS. API target 35 (Android 15),
+# sesuai minSdk 35 aplikasi. Jangan tambah ABI lain tanpa mengubah
+# abiFilters di app/build.gradle + guard di CMakeLists.txt +
+# gate di gtade_guard.cpp (ketiganya harus konsisten).
 #
 # Why: the NDK does not ship OpenSSL, and the vendored PR-Pak-Tool repo
 # only has 32-bit placeholder libs. The engine needs libcrypto for
@@ -31,7 +36,7 @@ if [ -z "$NDK" ] || [ ! -d "$NDK" ]; then
 fi
 echo "NDK: $NDK"
 
-API=24
+API=35
 mkdir -p "$WORK" "$OUT"
 cd "$WORK"
 
@@ -68,7 +73,6 @@ build_abi() {
 }
 
 build_abi "arm64-v8a"   "android-arm64" "aarch64-linux-android"
-build_abi "armeabi-v7a" "android-arm"   "armv7a-linux-androideabi"
 
 echo "Selesai. Hasil di: $OUT"
 find "$OUT" -name "libcrypto.a" -o -name "openssl" -type d
