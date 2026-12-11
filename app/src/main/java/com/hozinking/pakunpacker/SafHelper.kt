@@ -45,6 +45,47 @@ object SafHelper {
         }
     }
 
+    /**
+     * Salin SAF -> file lokal DENGAN progres (byte tersalin, total).
+     * Dipakai layar utama (v1.5.1) supaya penyalinan file besar
+     * (mis. 294 MB) ke cache tidak terlihat diam: pemanggil menampilkan
+     * "Menyalin file ke cache… 45%". [totalBytes] boleh -1 bila tidak
+     * diketahui — progres tetap dilaporkan per byte. Callback dipanggil
+     * dari thread pemanggil (tiap ~1 MB); pemanggil yang mem-post ke UI.
+     * Isi sama persis dengan copyUriToFile — hanya ditambah laporan.
+     */
+    fun copyUriToFileWithProgress(
+        context: Context,
+        uri: Uri,
+        dest: File,
+        totalBytes: Long = -1L,
+        onProgress: ((copied: Long, total: Long) -> Unit)? = null,
+    ) {
+        try {
+            context.contentResolver.openInputStream(uri)?.use { input ->
+                FileOutputStream(dest).use { output ->
+                    val buf = ByteArray(64 * 1024)
+                    var copied = 0L
+                    var lastReport = 0L
+                    var n: Int
+                    while (input.read(buf).also { n = it } >= 0) {
+                        output.write(buf, 0, n)
+                        copied += n
+                        if (onProgress != null && copied - lastReport >= 1024 * 1024) {
+                            lastReport = copied
+                            onProgress(copied, totalBytes)
+                        }
+                    }
+                    output.flush()
+                    onProgress?.invoke(copied, totalBytes)
+                }
+            } ?: error("Tidak bisa membaca file yang dipilih")
+        } catch (t: Throwable) {
+            dest.delete()
+            throw t
+        }
+    }
+
     private fun mimeFor(fileName: String): String = when (fileName.substringAfterLast('.', "").lowercase()) {
         "txt", "ini", "lua", "json", "xml" -> "text/plain"
         "png", "jpg", "jpeg" -> "image/*"
